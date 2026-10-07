@@ -25,6 +25,7 @@ struct AppSettings {
 	uint32_t                           console_language = 1; // English (United States)
 	bool                               debug_layer      = false; // the D3D12 debug layer
 	bool                               game_output      = false; // the game's printf in the log
+	bool                               d3d12_selftest   = false; // translate and sign built-in shaders at start (not on the settings page)
 	// The overlay's size: 0 small, 1 medium, 2 large (OverlaySizes in overlay.cpp).
 	// How many of the log's last lines the overlay shows: 2 to 20 (OverlayLogLines in overlay.cpp).
 	uint32_t overlay_log_lines = 20;
@@ -32,6 +33,8 @@ struct AppSettings {
 	bool impulse_triggers = true;
 	// The settings page, Controller: the DualSense's haptic feedback as gentle rumble. On.
 	bool haptic_rumble = true;
+	// Debugging, only in the file: the Xbox's shader limits on any GPU (Config::XboxGpuLimitsEnabled).
+	bool xbox_gpu_limits = false;
 	// Only in the file: guest memory above this many MB is kept in a file, the coldest first (Config::GuestRamBudgetMb). 0: off. Not set (0xFFFFFFFF):
 	// on where the app's memory limit is small (the Series X), with the limit as the cap; off on a PC.
 	uint32_t guest_ram_budget_mb = 0xFFFFFFFFu;

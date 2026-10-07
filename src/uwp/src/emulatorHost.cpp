@@ -8,6 +8,7 @@
 #include "gameLibrary.h"
 #include "gameSource.h"
 #include "input.h"
+#include "graphics/host_gpu/d3d12/selfTest.h"
 #include "kernel/memory.h"
 #include "log.h"
 #include "settings.h"
@@ -143,6 +144,10 @@ void EmulatorHost::Start(winrt::Windows::UI::Xaml::Controls::SwapChainPanel cons
 		// The emulator's main thread: the window logic runs here, not on the UI thread.
 		Common::InitializeThreads();
 
+		if (settings.d3d12_selftest) {
+			(void)Libs::Graphics::D3D12::RunShaderSelfTest(settings.debug_layer);
+		}
+
 		Emulator::RunOptions options;
 		options.app0_dir   = IsArchivePath(game_dir) ? Common::MakeArchivePath(game_dir) : game_dir;
 		options.elf        = "/app0/eboot.bin";
@@ -164,6 +169,7 @@ void EmulatorHost::Start(winrt::Windows::UI::Xaml::Controls::SwapChainPanel cons
 		// Guest memory is committed on first touch, so a fault can come inside any guest function, and its exception frame must not land on the
 		// red zone below the guest's stack pointer (the emulator's --redzone option: the guest's code is patched to keep it clear).
 		config.red_zone_protection_enabled = true;
+		config.xbox_gpu_limits_enabled     = settings.xbox_gpu_limits;
 		config.guest_ram_budget_mb         = settings.guest_ram_budget_mb;
 		config.guest_ram_pager_mode        = settings.guest_ram_pager_mode;
 		config.guest_commit_limit_mb       = settings.guest_commit_limit_mb;

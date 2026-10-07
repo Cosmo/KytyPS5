@@ -1,6 +1,473 @@
+// D3D12 command recording for draws prepared by the shared renderer code (renderer/renderDraw.cpp).
+
+#include "common/assert.h"
+#include "common/logging/log.h"
+#include "common/profiler.h"
+#include "graphics/guest_gpu/gpu_defs.h"
+#include "graphics/guest_gpu/hardwareContext.h"
 #include "graphics/host_gpu/frameResolution.h"
+#include "graphics/host_gpu/d3d12/gpuTrace.h"
+#include "graphics/host_gpu/d3d12/renderContext.h"
+#include "graphics/host_gpu/renderer/colorRenderTarget.h"
+#include "graphics/host_gpu/renderer/debug.h"
+#include "graphics/host_gpu/renderer/depthRenderTarget.h"
+#include "graphics/host_gpu/renderer/renderDraw.h"
+#include "graphics/shader/recompiler/ir/ShaderIR.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <bit>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <limits>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace Libs::Graphics {
+
+namespace IR = ShaderRecompiler::IR;
+
+namespace {
+
+// The largest render target, which bounds rasterization without attachments.
+constexpr uint32_t MaxTargetExtent = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+
+void WarnOnce(std::atomic_bool& warned, const char* message) {
+	if (!warned.exchange(true, std::memory_order_relaxed)) {
+		LOGF("D3D12: %s\n", message);
+		std::printf("Warning: D3D12: %s\n", message);
+	}
+}
+
+D3D_PRIMITIVE_TOPOLOGY PrimitiveTopology(vk::PrimitiveTopology topology) {
+	switch (topology) {
+		case vk::PrimitiveTopology::ePointList: return D3D_PRIMITIVE_TOPOLOGY_POINTLIST;
+		case vk::PrimitiveTopology::eLineList: return D3D_PRIMITIVE_TOPOLOGY_LINELIST;
+		case vk::PrimitiveTopology::eLineStrip: return D3D_PRIMITIVE_TOPOLOGY_LINESTRIP;
+		case vk::PrimitiveTopology::eTriangleList: return D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+		case vk::PrimitiveTopology::eTriangleStrip: return D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
+		// Rect lists: a geometry shader expands each triangle.
+		case vk::PrimitiveTopology::ePatchList: return D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+		default: EXIT("D3D12: unsupported topology %d\n", static_cast<int>(topology));
+	}
+	return D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
+}
+
+bool IsTriangleTopology(vk::PrimitiveTopology topology) {
+	return topology == vk::PrimitiveTopology::eTriangleList ||
+	       topology == vk::PrimitiveTopology::eTriangleStrip ||
+	       topology == vk::PrimitiveTopology::eTriangleFan;
+}
+
+// D3D12 has no triangle fans: each fan of `vertices` (split at `restart_index` when `restart`,
+// and after every `fan_length` vertices when nonzero) becomes a triangle list. Fan triangle i is
+// written as (v[i+1], v[i+2], v[0]): Vulkan's first-vertex convention makes v[i+1] the
+// provoking vertex of fan triangles, and the rotation keeps the winding.
+std::vector<uint32_t> TriangulateFans(std::span<const uint32_t> vertices, bool restart,
+                                      uint32_t restart_index, uint32_t fan_length) {
+	std::vector<uint32_t> list;
+	size_t                start = 0;
+	for (size_t i = 0; i <= vertices.size(); i++) {
+		const bool cut = i < vertices.size() && restart && vertices[i] == restart_index;
+		if (i < vertices.size() && !cut && (fan_length == 0 || i - start < fan_length)) {
+			continue;
+		}
+		for (size_t v = start + 1; v + 1 < i; v++) {
+			list.insert(list.end(), {vertices[v], vertices[v + 1], vertices[start]});
+		}
+		start = cut ? i + 1 : i;
+	}
+	return list;
+}
+
+// The vertices a fan draw references: the guest indices, or consecutive numbers.
+std::vector<uint32_t> FanVertices(RenderContext& context, const DrawCallInfo& draw,
+                                  const DrawIndexBufferSource& index_source) {
+	std::vector<uint32_t> vertices(draw.index_count);
+	if (!draw.indexed) {
+		for (uint32_t i = 0; i < draw.index_count; i++) {
+			vertices[i] = i;
+		}
+		return vertices;
+	}
+	const auto* data = static_cast<const uint8_t*>(index_source.host_data);
+	uint32_t    size = index_source.guest_element_size == 4 ? 4 : 2;
+	if (data == nullptr) {
+		auto& cache = context.GetBufferCache();
+		if (cache.IsRegionGpuModified(index_source.address, index_source.size)) {
+			cache.ReadMemory(index_source.address, index_source.size);
+		}
+		data = reinterpret_cast<const uint8_t*>(index_source.address);
+		size = index_source.guest_element_size;
+	}
+	for (uint32_t i = 0; i < draw.index_count; i++) {
+		uint32_t index = 0;
+		std::memcpy(&index, data + static_cast<size_t>(i) * size, size);
+		vertices[i] = index;
+	}
+	return vertices;
+}
+
+// Whether the pixel stage samples subresources of the depth target it renders to.
+bool SamplesDepthTarget(const RenderDepthInfo&                 depth,
+                        const std::optional<PreparedBindings>& pixel) {
+	if (!depth.image_id || !pixel) {
+		return false;
+	}
+	const auto& target = depth.desc.view_info;
+	return std::ranges::any_of(pixel->images, [&](const TextureBinding& binding) {
+		const auto& sampled = binding.desc.view_info;
+		return binding.image_id == depth.image_id &&
+		       binding.desc.type == TextureCache::BindingType::Texture &&
+		       ImageRangeOverlaps(sampled.base_level, sampled.level_count, target.base_level,
+		                          target.level_count) &&
+		       ImageRangeOverlaps(sampled.base_layer, sampled.layer_count, target.base_layer,
+		                          target.layer_count);
+	});
+}
+
+// The workgroups of a mesh draw, one per `primitives_per_group` guest primitives, per instance;
+// 0 when nothing is drawn.
+uint32_t MeshGroupCount(CommandBuffer& buffer, const DrawCallInfo& draw,
+                        const ShaderVertexInputInfo& info, bool primitive_restart_enable) {
+	// D3D12 limits a mesh dispatch to 65535 groups per dimension and 2^22 in total.
+	constexpr uint64_t MaxGroupsPerGrid = uint64_t {1} << 22u;
+	const auto&        mesh             = info.mesh;
+	if (primitive_restart_enable) {
+		static std::atomic_bool warned = false;
+		WarnOnce(warned, "primitive restart is not implemented for mesh shaders");
+	}
+	if (mesh.primitives_per_group == 0) {
+		static std::atomic_bool unsupported = false;
+		WarnOnce(unsupported, "a mesh draw of this primitive type is not supported; it is skipped");
+		return 0;
+	}
+	const auto primitives = mesh.InputPrimitiveCount(draw.index_count);
+	if (primitives == 0 || draw.instance_count == 0) {
+		return 0;
+	}
+	const auto groups = (primitives - 1u) / mesh.primitives_per_group + 1u;
+		static std::atomic_bool warned = false;
+		WarnOnce(warned, "mesh draws beyond the host dispatch limits are skipped");
+		return 0;
+	}
+	return groups;
+}
+
+// Guest viewports and scissors, and the Y flips of the runtime data. D3D12 viewports have
+// positive heights, so a guest viewport that maps clip-space +Y down flips Y in the last vertex
+// stage instead.
+void SetViewports(const CommandBuffer& buffer, ID3D12GraphicsCommandList* list,
+                  const ShaderVertexInputInfo& vs_input_info, uint32_t width, uint32_t height,
+	const auto& ctx     = buffer.GetRegisters();
+	const auto& vp      = ctx.GetScreenViewport();
+	const auto& clip    = ctx.GetClipControl();
+	const auto& outputs = vs_input_info.stage.module->info.info.outputs;
+	const bool  indexed = std::ranges::any_of(outputs, [](const auto& output) {
+        return output.kind == IR::StageOutputKind::ViewportIndex;
+    });
+	constexpr uint32_t Slots = std::size(HW::ScreenViewport {}.viewports);
+	std::array<D3D12_VIEWPORT, Slots> viewports {};
+	std::array<D3D12_RECT, Slots>     scissors {};
+	const uint32_t                    count = indexed ? Slots : 1;
+	for (uint32_t i = 0; i < count; i++) {
+		const auto& guest = vp.viewports[i];
+		auto&       out   = viewports[i];
+		float       x = guest.xoffset - guest.xscale, w = guest.xscale * 2.0f;
+		float       y_center = guest.yoffset, y_scale = guest.yscale;
+		if (clip.clip_disable) {
+			x = 0.0f;
+			w = static_cast<float>(MaxTargetExtent);
+			y_center = y_scale = static_cast<float>(MaxTargetExtent) / 2.0f;
+		}
+		const bool flip = y_scale >= 0.0f;
+		if (i == 0) {
+		}
+		out.TopLeftX = x;
+		out.Width    = w;
+		out.TopLeftY = flip ? y_center - y_scale : y_center + y_scale;
+		out.Height   = std::abs(y_scale) * 2.0f;
+			static std::atomic_bool warned = false;
+			WarnOnce(warned, "viewport depth ranges outside [0, 1] are clamped");
+			out.MinDepth = std::clamp(out.MinDepth, 0.0f, 1.0f);
+			out.MaxDepth = std::clamp(out.MaxDepth, 0.0f, 1.0f);
+		}
+
+		const auto scissor =
+		    calc_final_scissor(vp, ctx.GetScanModeControl(), vk::Extent2D {width, height}, i);
+		scissors[i] = {scissor.left, scissor.top, scissor.right, scissor.bottom};
+		if (out.Width == 0.0f) {
+			// Keep empty slots at their guest index.
+			out.Width   = 1.0f;
+			scissors[i] = {};
+		}
+	}
+	runtime.viewport_width  = viewports[0].Width;
+	runtime.viewport_height = viewports[0].Height;
+}
+
+void SetDynamicState(const CommandBuffer& buffer, ID3D12GraphicsCommandList* list,
+	const auto&       ctx   = buffer.GetRegisters();
+	const auto&       blend = ctx.GetBlendColor();
+	if (depth.stencil_test_enable) {
+	}
+	if (depth_bounds) {
+	}
+	if (ctx.GetLineWidth() != 1.0f) {
+		static std::atomic_bool warned = false;
+		WarnOnce(warned, "wide lines are unsupported; drawing 1 pixel wide lines");
+	}
+}
+
+} // namespace
+
+bool WritesMemory(const ShaderStageRuntime& runtime) {
+	const auto& info = runtime.module->info.info;
+	// Address writes reach memory outside the bound buffer descriptors.
+	return runtime.module->info.has_address_writes ||
+	       std::ranges::any_of(info.buffers, [](const auto& buffer) { return buffer.written; }) ||
+	       std::ranges::any_of(info.images, [](const auto& image) {
+		       return image.written && image.resource_class == IR::ImageResourceClass::Storage;
+	       });
+}
+
+RenderExecutor::RenderTargets RenderExecutor::AcquireRenderTargets(CommandBuffer&   buffer,
+                                                                   RenderColorInfo* colors,
+                                                                   uint32_t         color_count,
+                                                                   RenderDepthInfo& depth,
+                                                                   bool read_only_depth) {
+	EXIT_IF(colors == nullptr || color_count > RENDER_COLOR_ATTACHMENTS_MAX);
+	auto&         cache = m_context.GetTextureCache();
+	RenderTargets targets;
+	targets.width  = std::numeric_limits<uint32_t>::max();
+	targets.height = std::numeric_limits<uint32_t>::max();
+	for (uint32_t i = 0; i < color_count; i++) {
+		auto& target = colors[i];
+		EXIT_IF(!target.image_id);
+		const auto& owner = cache.m_slot_images[target.image_id];
+		if ((!owner.registered && !owner.info.data.Empty()) || owner.binding.needs_rebind) {
+			EXIT("color target changed after render-state discovery\n");
+		}
+		const auto  view  = cache.FindRenderTarget(target.image_id, target.desc);
+		auto&       image = cache.GetImage(target.image_id);
+		const auto& info  = target.desc.view_info;
+		EXIT_IF(image.backing.samples != target.desc.info.samples);
+		image.Use(buffer, D3D12_RESOURCE_STATE_RENDER_TARGET,
+		          ImageSubresourceRange {info.base_level, info.level_count, info.base_layer,
+		                                 info.layer_count},
+		          view);
+		const auto extent                      = target.Extent();
+		targets.width                          = std::min(targets.width, extent.width);
+		targets.height                         = std::min(targets.height, extent.height);
+		targets.color_count = std::max(targets.color_count, target.target_slot + 1);
+	}
+	for (uint32_t slot = 0; slot < targets.color_count; slot++) {
+		if (targets.colors[slot].ptr != 0) {
+			continue;
+		}
+		if (m_null_render_target.ptr == 0) {
+			m_null_render_target = m_context.GetDescriptorHeap().AllocateCpu(
+			    D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+			D3D12_RENDER_TARGET_VIEW_DESC desc {};
+			desc.Format        = DXGI_FORMAT_R8G8B8A8_UNORM;
+			desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+			m_context.GetGraphics().device->CreateRenderTargetView(nullptr, &desc,
+			                                                       m_null_render_target);
+		}
+		targets.colors[slot] = m_null_render_target;
+	}
+	if (depth.image_id) {
+		const auto& owner = cache.m_slot_images[depth.image_id];
+		if (!owner.registered || owner.binding.needs_rebind) {
+			EXIT("depth target changed after render-state discovery\n");
+		}
+		const auto view = cache.FindDepthTarget(depth.image_id, depth.desc);
+		ConsumeDepthClearState(cache, depth);
+		auto&       image = cache.GetImage(depth.image_id);
+		const auto& info  = depth.desc.view_info;
+		EXIT_IF(image.backing.samples != depth.desc.info.samples);
+		// A writable attachment is written even when guest depth/stencil tests do not write.
+		image.Use(buffer, read_only_depth ? ReadOnlyDepthState : D3D12_RESOURCE_STATE_DEPTH_WRITE,
+		          ImageSubresourceRange {info.base_level, info.level_count, info.base_layer,
+		                                 info.layer_count},
+		          view);
+		targets.depth      = image.DepthStencilView(view, read_only_depth);
+		targets.has_depth  = true;
+		if ((depth.load_clear_aspects & aspects & vk::ImageAspectFlagBits::eDepth) != vk::ImageAspectFlags {}) {
+			targets.depth_clears |= D3D12_CLEAR_FLAG_DEPTH;
+		}
+		if ((depth.load_clear_aspects & aspects & vk::ImageAspectFlagBits::eStencil) != vk::ImageAspectFlags {}) {
+			targets.depth_clears |= D3D12_CLEAR_FLAG_STENCIL;
+		}
+		if (read_only_depth && targets.depth_clears != 0) {
+			static std::atomic_bool warned = false;
+			WarnOnce(warned, "a depth target sampled by the same draw is not cleared");
+			targets.depth_clears = {};
+		}
+		targets.depth_clear   = depth.depth_clear_value;
+		targets.stencil_clear = depth.stencil_clear_value;
+		targets.width         = std::min(targets.width, depth.desc.info.extent.width);
+		targets.height        = std::min(targets.height, depth.desc.info.extent.height);
+	}
+	if (color_count == 0 && !depth.image_id) {
+		targets.width  = MaxTargetExtent;
+		targets.height = MaxTargetExtent;
+	}
+	EXIT_IF(targets.width == 0 || targets.height == 0 ||
+	        targets.width == std::numeric_limits<uint32_t>::max() ||
+	        targets.height == std::numeric_limits<uint32_t>::max());
+	return targets;
+}
+
+	const auto& vs_input_info = state.vertex_info[0];
+	}
+	const auto& mode = buffer.GetRegisters().GetModeControl();
+	if (mode.cull_front && mode.cull_back && (mesh || IsTriangleTopology(topology))) {
+		// D3D12 cannot cull both faces, which draws nothing.
+		return;
+	}
+	const uint32_t mesh_groups =
+		return;
+	}
+	m_statistics.draws++;
+
+	// What is drawn: the guest draw, or the triangle list replacing its fans. Reading guest
+	// indices can finish GPU work, so this precedes all resource preparation.
+	bool                  indexed       = draw.indexed;
+	uint32_t              count         = draw.index_count;
+	int32_t               vertex_offset = emit.vertex_offset;
+	DrawIndexBufferSource indices       = index_source;
+	std::vector<uint32_t> fan_list;
+		// Legacy quads are drawn as fans of 4 vertices each.
+		const bool quads = buffer.GetUserConfig().GetPrimType() ==
+		                   Prospero::PrimitiveType::kQuadListLegacy;
+		if (quads && (draw.index_count & 0x3u) != 0) {
+			static std::atomic_bool warned = false;
+			WarnOnce(warned, "a quad list draw with a partial quad is skipped");
+			return;
+		}
+		const bool restart_16 = index_source.host_data != nullptr ||
+		                        index_source.guest_element_size == 2;
+		fan_list      = TriangulateFans(FanVertices(m_context, draw, index_source),
+		                                primitive_restart_enable,
+		                                restart_16 ? 0xffffu : UINT32_MAX, quads ? 4 : 0);
+		indices       = {.host_data          = fan_list.data(),
+		                 .size               = fan_list.size() * sizeof(uint32_t),
+		                 .guest_element_size = sizeof(uint32_t)};
+		indexed       = true;
+		count         = static_cast<uint32_t>(fan_list.size());
+		topology      = vk::PrimitiveTopology::eTriangleList;
+		primitive_restart_enable = false;
+		if (count == 0) {
+			return;
+		}
+	}
+
+	if (mesh && draw.indexed) {
+	}
+	auto&                            bindings = m_graphics_bindings;
+	uint32_t                         stage_count = 0;
+	PrepareBindings(vs_input_info.stage, bindings.vertex[0]);
+	descriptor_stages[stage_count++] = &bindings.vertex[0];
+	if (state.ps_active) {
+		if (!bindings.pixel) {
+			bindings.pixel.emplace();
+		}
+		PrepareBindings(state.ps_input_info.stage, *bindings.pixel);
+		descriptor_stages[stage_count++] = &*bindings.pixel;
+	}
+	const auto stages = std::span {descriptor_stages.data(), stage_count};
+	PreparedVertexBuffers vertex_bindings;
+	PreparedIndexBuffer   index_binding;
+	if (!mesh) {
+		AcquireVertexBuffers(buffer, vs_input_info, vertex_bindings);
+		index_binding   = PrepareIndexBuffer(buffer, indices);
+	}
+
+		}
+	}
+
+	const auto strip_cut = !primitive_restart_enable ? D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED
+	                       : index16 ? D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_0xFFFF
+	                                 : D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_0xFFFFFFFF;
+	if (pipeline.pipeline == nullptr) {
+		// Could not be made (reported where it failed): this draw is skipped.
+		m_read_only_depth = {};
+		return;
+	}
+
+	// Resource preparation above may finish and restart the command list. From here on, every
+	// operation records into the current list and cannot touch guest memory.
+	auto* list = buffer.Handle();
+
+	std::array<D3D12_VERTEX_BUFFER_VIEW, PreparedVertexBuffers::MaxBuffers> vertex_views {};
+	for (uint32_t i = 0; i < vertex_bindings.count; i++) {
+		const auto* vertex = vertex_bindings.buffers[i];
+		EXIT_IF(vertex == nullptr);
+		vertex->Use(buffer, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+		vertex_views[i] = {vertex->GpuAddress() + vertex_bindings.offsets[i],
+		                   static_cast<UINT>(vertex_bindings.sizes[i]),
+		                   vs_input_info.buffers[i].stride};
+	}
+	if (vertex_bindings.count != 0) {
+		list->IASetVertexBuffers(0, vertex_bindings.count, vertex_views.data());
+	}
+		index_binding.buffer->Use(buffer, D3D12_RESOURCE_STATE_INDEX_BUFFER);
+		const D3D12_INDEX_BUFFER_VIEW view {index_binding.buffer->GpuAddress() + index_binding.offset,
+		                                    static_cast<UINT>(indices.size),
+		                                    index16 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT};
+		list->IASetIndexBuffer(&view);
+	}
+
+	// spirv_to_dxil's vertex index is SV_VertexID plus first_vertex.
+	D3D12::VertexRuntimeData runtime {};
 	// The scene's size for the overlay: draws with color targets and a depth target, within the targets.
 	if (targets.color_count > 0 && targets.has_depth) {
 		FrameResolution::NoteRender(static_cast<uint32_t>(std::clamp(runtime.viewport_width, 0.0f, static_cast<float>(targets.width))),
 		                            static_cast<uint32_t>(std::clamp(runtime.viewport_height, 0.0f, static_cast<float>(targets.height))));
 	}
+		list->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(std::size(draw_data)), draw_data,
+		                                    0);
+		const uint32_t object_id = buffer.GetUserConfig().GetObjectId();
+	}
+	// The user clip planes follow (the vertex stage, or the one of a mesh program run as a compute shader, makes the clip distances).
+	if (const auto planes = vs_input_info.user_clip_planes; planes != 0) {
+		list->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(std::bit_width(planes)) * 4u,
+		                                    buffer.GetRegisters().GetUserClipPlanes().data(),
+		                                    IR::PushData::UserClipPlaneDword);
+	}
+
+	list->OMSetRenderTargets(targets.color_count, targets.colors.data(), FALSE,
+	                         targets.has_depth ? &targets.depth : nullptr);
+	if (targets.depth_clears != 0) {
+		list->ClearDepthStencilView(targets.depth, targets.depth_clears, targets.depth_clear,
+		                            targets.stencil_clear, 0, nullptr);
+	}
+	// As for dispatches, memory writes wait for earlier accesses to the memory, and later work reads what they wrote (the guest's flush
+	// events order nothing: upstream's renderer orders by these barriers).
+	const bool writes_memory =
+	    WritesMemory(vs_input_info.stage) || (state.ps_active && WritesMemory(state.ps_input_info.stage));
+	if (writes_memory) {
+		buffer.GlobalMemoryBarrier();
+	}
+	auto&      trace = D3D12::GetGpuTrace();
+	const auto slot  = trace.Begin(list, &pipeline.trace);
+	list->SetPipelineState(pipeline.pipeline);
+		buffer.MeshHandle()->DispatchMesh(mesh_groups, draw.instance_count, 1);
+	} else {
+		list->IASetPrimitiveTopology(PrimitiveTopology(topology));
+		}
+	}
+	trace.End(list, slot);
+
+	if (writes_memory) {
+		// Later work reads what this draw wrote.
+		buffer.GlobalMemoryBarrier();
+	}
+	m_read_only_depth = {};
+}
+
+} // namespace Libs::Graphics

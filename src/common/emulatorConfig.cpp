@@ -294,6 +294,11 @@ bool RedZoneProtectionEnabled() {
 	return g_config->red_zone_protection_enabled;
 }
 
+bool XboxGpuLimitsEnabled() {
+	// The D3D12 self test runs before the emulator sets its configuration up.
+	return g_config != nullptr && g_config->xbox_gpu_limits_enabled;
+}
+
 uint32_t GuestRamBudgetMb() {
 	return g_config != nullptr ? g_config->guest_ram_budget_mb : 0;
 }

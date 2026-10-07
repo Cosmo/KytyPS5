@@ -121,6 +121,10 @@ struct ConfigOptions {
 	std::filesystem::path user_data_folder;
 #if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
 	bool red_zone_protection_enabled = false;
+	// Debugging (D3D12 build): the shader limits of the Xbox's UWP games on any device (shader
+	// model 6.4, 16-bit ops as 32-bit, no barycentrics, no mesh shaders), to reproduce Xbox
+	// problems on a PC.
+	bool xbox_gpu_limits_enabled = false;
 	// The pager (xbox/lazyRegions.h): when the lazily committed guest memory is above this many MB, the coldest of it is kept in a file instead of in memory.
 	// 0: off. kGuestRamBudgetAuto (not set): on where the app's memory limit is small (the Series X: 5 GiB), with that limit as the cap; off elsewhere.
 	uint32_t guest_ram_budget_mb = 0;
@@ -218,6 +222,7 @@ std::filesystem::path FontFolder();
 std::filesystem::path UserDataFolder();
 #if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
 bool RedZoneProtectionEnabled();
+bool XboxGpuLimitsEnabled();
 uint32_t GuestRamBudgetMb();
 uint32_t GuestRamPagerMode();
 uint32_t GuestCommitLimitMb();

@@ -81,6 +81,21 @@ public:
 		[[nodiscard]] uint32_t VertexStageCount() const { return vertex[1] ? 3u : 1u; }
 	};
 
+	// Translates the bound shaders into the stages' input infos; also gives whether the pixel
+	// program runs and the color targets it writes (mrt_mask).
+	// indirect_offsets: the user-data slots a GPU-read indirect draw patches; indirect_draw: whether
+	// the draw reads indirect records (their bases then come off the vertex and instance indices).
+	GraphicsPrograms GetGraphicsPrograms(const HW::Shader& shaders, const HW::Context& context,
+	                                     const HW::UserConfig&                 user_config,
+	                                     std::array<ShaderVertexInputInfo, 3>& vertex_info,
+	                                     ShaderPixelInputInfo& pixel_info, bool& pixel_active,
+	                                     uint32_t& mrt_mask, const ShaderIndirectOffsets& indirect_offsets,
+	                                     bool indirect_draw);
+	// The programs compiled so far by ShaderType, as the log's "Shaders:" line counts them.
+	using ProgramCounts = std::array<size_t, static_cast<size_t>(ShaderType::TessellationEvaluation) + 1>;
+	[[nodiscard]] ProgramCounts GetProgramCounts() const;
+
+	// An empty program skips the dispatch.
 	CompiledProgram GetComputeProgram(const HW::ComputeShaderInfo& regs,
 	                                  ShaderComputeInputInfo&      input_info);
 

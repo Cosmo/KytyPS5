@@ -11,6 +11,7 @@
 #include "graphics/shader/recompiler/ir/opcodes/ValueOpcodes.h"
 #include "graphics/shader/shader.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <list>
@@ -700,6 +701,13 @@ struct CompiledShaderInfo {
 	ShaderInfo info;
 	Bindings   bindings;
 };
+
+		case DescriptorBindingKind::ShaderData:
+		case DescriptorBindingKind::FlattenedSrt: return true;
+		case DescriptorBindingKind::Buffers:
+		default: return false;
+	}
+}
 
 struct UniformFillPlan {
 	UniformFill          fill;

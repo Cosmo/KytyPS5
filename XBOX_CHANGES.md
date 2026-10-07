@@ -55,3 +55,4 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | Change | What | Upstream files touched | Checked |
 | --- | --- | --- | --- |
 | Renderer: shared logic | The guest shader translation and cache and the renderer logic that does not call Vulkan (caches, bindings, render targets, draw and dispatch preparation, pipeline state) are shared by both backends; the Vulkan calls move to Vulkan-only files | 32 files in 7 folders | Desktop: built |
+| D3D12 renderer | `host_gpu/d3d12/`: SPIR-V to DXIL through Mesa's `spirv_to_dxil`, pipelines, pooled buffers, images, samplers, GPU tiling, draws, dispatches and presentation, within the Series X's limits (shader model 6.4, no barycentrics, mesh shaders or 16-bit ops; `xbox_gpu_limits` applies them on a PC) | 19 files in 10 folders | PC and Series X: 3D games draw correctly, videos play |

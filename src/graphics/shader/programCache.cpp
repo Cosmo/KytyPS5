@@ -306,11 +306,13 @@ struct ShaderProgramCache::Impl {
 			    entry->second.specialization));
 		} else if (source_changed) {
 			entry->second.resource_plan = ShaderRecompiler::IR::ExtractResourcePlan(translated.program);
+				return bind(*permutation);
 			}
 		}
 		entry->second.permutations.push_back(CompilePermutation(
 		    entry->second.FunctionCode()));
 
+		const auto counts = Counts();
 		// Guest geometry shaders are compiled through the host mesh stage.
 		std::printf("Shaders: VS %zu | PS %zu | CS %zu | GS %zu | LS %zu | HS %zu | TES %zu\n",
 		            counts[static_cast<size_t>(ShaderType::Vertex)],
@@ -320,6 +322,15 @@ struct ShaderProgramCache::Impl {
 		            counts[static_cast<size_t>(ShaderType::Local)],
 		            counts[static_cast<size_t>(ShaderType::TessellationControl)],
 		            counts[static_cast<size_t>(ShaderType::TessellationEvaluation)]);
+		return bind(entry->second.permutations.back());
+	}
+
+	[[nodiscard]] ProgramCounts Counts() const {
+		ProgramCounts counts {};
+		for (const auto& [key, source]: programs) {
+			counts[static_cast<size_t>(key.stage)] += source.permutations.size();
+		}
+		return counts;
 	}
 
 	Impl(const HostShaderLimits& limits, ShaderRecompiler::IR::ImageHeapSource* image_heap)
@@ -340,7 +351,21 @@ ShaderProgramCache::ShaderProgramCache(const HostShaderLimits&                li
 
 ShaderProgramCache::~ShaderProgramCache() = default;
 
+ShaderProgramCache::ProgramCounts ShaderProgramCache::GetProgramCounts() const {
+	return m_impl->Counts();
+}
+
 ShaderProgramCache::GraphicsPrograms ShaderProgramCache::GetGraphicsPrograms(
+    const HW::Shader& shaders, const HW::Context& context, const HW::UserConfig& user_config,
+    std::array<ShaderVertexInputInfo, 3>& vertex_info, ShaderPixelInputInfo& pixel_info,
+    bool& pixel_active, uint32_t& mrt_mask, const ShaderIndirectOffsets& indirect_offsets, bool indirect_draw) {
+	const auto& sh                  = context.GetShaderRegisters();
+	const auto& vertex_regs         = shaders.GetVs();
+	const auto& pixel_regs          = shaders.GetPs();
+	const bool  object_primitive_id = context.HasObjectPrimitiveIdOutput();
+	const auto  color_output_mask   = DrawColorOutputMask(context);
+	// Without color outputs, a pixel shader still runs for its depth or coverage side effects.
+	pixel_active = DrawHasActivePixelShader(context, shaders);
 	const bool tess_active = user_config.GetPrimType() == Prospero::PrimitiveType::kPatch;
 	std::array<ShaderParams, 3> vertex_params;
 	if (tess_active) {
@@ -349,6 +374,10 @@ ShaderProgramCache::GraphicsPrograms ShaderProgramCache::GetGraphicsPrograms(
 		vertex_params[0] = PrepareProgram(vertex_regs, context, user_config, vertex_info[0]);
 	}
 	const bool mesh_active = vertex_info[0].logical_stage == ShaderType::Mesh;
+	if (!tess_active && !mesh_active) {
+		vertex_info[0].indirect_offsets = indirect_offsets;
+		vertex_info[0].indirect_draw    = indirect_draw;
+	}
 	if (object_primitive_id) {
 		// CxObjectIdMode: register source plus a 32-bit pipelined primitive-ID addition.
 		const auto& target = context.GetRenderTarget(7);
