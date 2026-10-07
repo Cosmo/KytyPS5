@@ -80,6 +80,9 @@ std::string UnfinishedWorkReport() {
 		                      static_cast<uint32_t>(g_device->GetDeviceRemovedReason()));
 	}
 	// The pipeline the GPU was stuck in, from the GPU trace; its shaders are saved.
+	if (!GetGpuTrace().Enabled()) {
+		report += "GPU crash diagnostics are off: turn them on in the settings (Developer) to name the draw\n";
+	}
 	const auto unfinished = GetGpuTrace().Unfinished(4);
 	for (size_t i = 0; i < unfinished.size(); i++) {
 		const auto&       pipeline = *unfinished[i];
@@ -115,9 +118,34 @@ std::string DeviceRemovedReport() {
 		return report + "DRED: unavailable\n";
 	}
 
+	// What the system thinks happened: the GPU hung, or it faulted on an address.
+	{
+		ComPtr<ID3D12DeviceRemovedExtendedData2> dred2;
+		if (SUCCEEDED(dred->QueryInterface(IID_PPV_ARGS(&dred2)))) {
+			const auto  state = dred2->GetDeviceState();
+			const char* name  = state == D3D12_DRED_DEVICE_STATE_HUNG        ? "hung (no progress)"
+			                    : state == D3D12_DRED_DEVICE_STATE_FAULT     ? "fault"
+			                    : state == D3D12_DRED_DEVICE_STATE_PAGEFAULT ? "page fault"
+			                                                                 : "unknown";
+			report += fmt::format("DRED device state: {} ({})\n", name, static_cast<int>(state));
+		} else {
+			report += "DRED device state: interface 2 unavailable\n";
+		}
+	}
+
 	// The command lists the GPU started but didn't finish, with the operations around the last
 	// one it completed.
 	D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT breadcrumbs {};
+	const HRESULT                      breadcrumbs_result = dred->GetAutoBreadcrumbsOutput(&breadcrumbs);
+	if (FAILED(breadcrumbs_result)) {
+		report += fmt::format("DRED breadcrumbs: not available (0x{:08x})\n", static_cast<uint32_t>(breadcrumbs_result));
+	}
+	if (SUCCEEDED(breadcrumbs_result)) {
+		int recorded = 0;
+		for (const auto* node = breadcrumbs.pHeadAutoBreadcrumbNode; node != nullptr; node = node->pNext) {
+			recorded++;
+		}
+		report += fmt::format("DRED breadcrumbs: {} command lists recorded\n", recorded);
 		int lists = 0;
 		for (const auto* node = breadcrumbs.pHeadAutoBreadcrumbNode; node != nullptr && lists < 8;
 		     node = node->pNext) {
@@ -148,6 +176,10 @@ std::string DeviceRemovedReport() {
 	report += UnfinishedWorkReport();
 
 	D3D12_DRED_PAGE_FAULT_OUTPUT page_fault {};
+	const HRESULT                page_fault_result = dred->GetPageFaultAllocationOutput(&page_fault);
+	report += fmt::format("DRED page fault output: 0x{:08x}, address 0x{:016x}\n", static_cast<uint32_t>(page_fault_result),
+	                      SUCCEEDED(page_fault_result) ? static_cast<uint64_t>(page_fault.PageFaultVA) : 0ull);
+	if (SUCCEEDED(page_fault_result) && page_fault.PageFaultVA != 0) {
 		report += fmt::format("Page fault at GPU address 0x{:016x}\n  live resources there:\n{}"
 		                      "  recently freed resources there:\n{}",
 		                      page_fault.PageFaultVA,
@@ -242,6 +274,16 @@ void GraphicContext::Create(bool enable_debug_layer) {
 	      "CreateDXGIFactory2");
 
 	// DRED records the GPU's progress and page faults, so a device removal can be explained
+	// (D3D12::DeviceRemovedReport). It has to be set up before the device is created. It costs time
+	// on every command, so only with gpu_crash_diagnostics.
+	if (Config::GpuCrashDiagnostics()) {
+		D3D12::ComPtr<ID3D12DeviceRemovedExtendedDataSettings> dred;
+		if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&dred)))) {
+			dred->SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+			dred->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+		} else {
+			LOGF("D3D12: DRED unavailable; device removals won't be explained\n");
+		}
 	}
 
 	D3D12::ComPtr<IDXGIFactory6> factory6;
@@ -271,6 +313,12 @@ void GraphicContext::Create(bool enable_debug_layer) {
 		EXIT("D3D12: no hardware adapter with D3D12\n");
 	}
 	D3D12::g_device = device;
+	if (Config::GpuCrashDiagnostics() || Config::GpuHangExitSeconds() != 0) {
+		D3D12::GetGpuTrace().Create(device);
+	}
+	if (Config::GpuHangExitSeconds() != 0) {
+		D3D12::GetGpuTrace().StartWatchdog(device, Config::GpuHangExitSeconds());
+	}
 
 	D3D12MA::ALLOCATOR_DESC allocator_desc {};
 	// Guest data overwrites new memory before use, as with VMA in the Vulkan build.
@@ -329,6 +377,7 @@ void GraphicContext::Create(bool enable_debug_layer) {
 }
 
 void GraphicContext::Destroy() {
+	D3D12::GetGpuTrace().StopWatchdog();
 		if (*pool != nullptr) {
 			(*pool)->Release();
 			*pool = nullptr;

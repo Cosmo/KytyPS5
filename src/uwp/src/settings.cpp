@@ -67,11 +67,16 @@ AppSettings LoadSettings() {
 	read("overlay_size", settings.overlay_size);
 	read("overlay_log_lines", settings.overlay_log_lines);
 	read("xbox_gpu_limits", settings.xbox_gpu_limits);
+	read("xbox_limits_dxil_parts", settings.xbox_limits_dxil_parts);
+	read("dump_pipeline", settings.dump_pipeline);
+	read("shader_override", settings.shader_override);
+	read("gpu_hang_exit_seconds", settings.gpu_hang_exit_seconds);
 	read("mesh_compute", settings.mesh_compute);
 	read("guest_ram_budget_mb", settings.guest_ram_budget_mb);
 	read("guest_ram_pager_mode", settings.guest_ram_pager_mode);
 	read("guest_commit_limit_mb", settings.guest_commit_limit_mb);
 	read("swap_pool_mb", settings.swap_pool_mb);
+	read("gpu_crash_diagnostics", settings.gpu_crash_diagnostics);
 	read("app_memory_limit_mb", settings.app_memory_limit_mb);
 	read("impulse_triggers", settings.impulse_triggers);
 	read("haptic_rumble", settings.haptic_rumble);
@@ -102,6 +107,7 @@ void SaveSettings(const AppSettings& settings) {
 	json["overlay_size"]     = settings.overlay_size;
 	json["overlay_log_lines"] = settings.overlay_log_lines;
 	json["swap_pool_mb"]               = settings.swap_pool_mb;
+	json["gpu_crash_diagnostics"]      = settings.gpu_crash_diagnostics;
 	json["impulse_triggers"]           = settings.impulse_triggers;
 	json["haptic_rumble"]              = settings.haptic_rumble;
 	std::ofstream(SettingsPath(), std::ios::binary | std::ios::trunc) << json.dump(2);
