@@ -131,6 +131,9 @@ public:
 	void GetConnectionInfo(bool* flag, int* count);
 	void SetVibration(uint8_t large_motor, uint8_t small_motor);
 	int  GetActiveControllerId();
+#if defined(KYTY_PLATFORM_UWP)
+	HostFeedback GetHostFeedback();
+#endif
 	void SetLightBar(uint8_t r, uint8_t g, uint8_t b);
 	bool SetTriggerEffect(const PadTriggerEffectParam& param);
 	void  GetTriggerEffectState(PadTriggerEffectStateInformation* info);
@@ -906,6 +909,13 @@ int GameController::GetActiveControllerId() {
 	return m_active_id;
 }
 
+#if defined(KYTY_PLATFORM_UWP)
+HostFeedback GameController::GetHostFeedback() {
+	Common::LockGuard lock(m_mutex);
+	}
+}
+#endif
+
 void GameController::SetLightBar(uint8_t r, uint8_t g, uint8_t b) {
 	Common::LockGuard lock(m_mutex);
 	if (const auto& color = Config::GetControllerColor()) {
@@ -1165,6 +1175,12 @@ void ResetInputState() {
 int GetActiveControllerId() {
 	return g_players[0] != nullptr ? g_players[0]->GetActiveControllerId() : -1;
 }
+
+#if defined(KYTY_PLATFORM_UWP)
+		return {};
+	}
+}
+#endif
 
 bool IsPlayerConnected(int player) {
 	if (player < 0 || player >= Config::MAX_PLAYERS || g_players[player] == nullptr) {

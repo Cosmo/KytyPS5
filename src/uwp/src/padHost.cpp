@@ -1,26 +1,141 @@
 #include "padHost.h"
 
+#include "libs/controller.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <mutex>
 
 namespace Kyty::Uwp::Pad {
 
 namespace {
 
+namespace C = Libs::Controller;
+
+constexpr uint32_t BUTTONS[] = {PAD_BUTTON_L3,  PAD_BUTTON_R3,       PAD_BUTTON_OPTIONS, PAD_BUTTON_UP,     PAD_BUTTON_RIGHT, PAD_BUTTON_DOWN,
+                                PAD_BUTTON_LEFT, PAD_BUTTON_L1,      PAD_BUTTON_R1,      PAD_BUTTON_TRIANGLE, PAD_BUTTON_CIRCLE, PAD_BUTTON_CROSS,
+                                PAD_BUTTON_SQUARE};
+
+constexpr float STANDARD_GRAVITY = 9.80665f;
+constexpr float PI               = 3.14159265f;
+// The emulated motion: full stick deflection turns the pad 180 degrees, and the pad follows the stick at up to 1800 degrees a second, inside the
+// range of a DualSense's gyroscope, so that a game sees a motion a real pad could make.
+constexpr float MAX_ANGLE = PI;
+constexpr float MAX_RATE  = 10.0f * PI;
+
 
 bool Valid(int player) {
 	return player >= 0 && player < MAX_PLAYERS;
 }
 
+uint64_t NowMicroseconds() {
+	LARGE_INTEGER counter {};
+	LARGE_INTEGER frequency {};
+	QueryPerformanceCounter(&counter);
+	QueryPerformanceFrequency(&frequency);
+}
 
+struct Quat {
+	float x = 0.0f;
+	float y = 0.0f;
+	float z = 0.0f;
+	float w = 1.0f;
+};
+
+Quat Multiply(const Quat& a, const Quat& b) {
+	return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+	        a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+}
+
+Quat Conjugate(const Quat& q) {
+	return {-q.x, -q.y, -q.z, q.w};
+}
+
+Quat AxisAngle(float x, float y, float z, float angle) {
+	const float s = std::sin(angle * 0.5f);
+	return {x * s, y * s, z * s, std::cos(angle * 0.5f)};
+}
+
+// The pad's orientation for a state (pad to world; y is up when the pad lies flat): turned about the world's up axis, leaned about its forward
+// axis, tipped about its left-right axis.
+Quat Target(const HostPadState& state) {
+	return Multiply(Multiply(AxisAngle(0.0f, 1.0f, 0.0f, -state.turn * MAX_ANGLE), AxisAngle(0.0f, 0.0f, 1.0f, state.tilt_x * MAX_ANGLE)),
+	                AxisAngle(1.0f, 0.0f, 0.0f, -state.tilt_y * MAX_ANGLE));
+}
+
+
+// The motion sensors as the pad feels them: gravity in the pad's frame, and the turn per second (in the pad's frame too, as a gyroscope measures).
+	const float accel[3] = {up.x, up.y, up.z};
+}
+
+// orientation by the gyroscope's rate times the same time, so it follows the pad exactly.
+	if (delta.w < 0.0f) {
+		delta = {-delta.x, -delta.y, -delta.z, -delta.w}; // the shorter way round
 	}
+	const float half_sin = std::sqrt(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
+	const float angle    = 2.0f * std::atan2(half_sin, delta.w);
+	if (angle < 1e-4f) {
+		}
+		return;
+	}
+	// The library ignores a gyroscope sample that comes long after the one before: a motion starts with a sample at rest, the first step
+	// follows on the next poll.
+		return;
+	}
+	const float dt   = static_cast<float>(elapsed) * 0.000001f;
+	const float step = std::min(angle, MAX_RATE * dt);
+	const float x    = delta.x / half_sin;
+	const float y    = delta.y / half_sin;
+	const float z    = delta.z / half_sin;
+}
+
+} // namespace
+
 }
 
 void SetPlayerState(int player, const HostPadState& state) {
 	}
+	std::lock_guard lock(g_mutex);
+	// Until the emulator's controller library exists there is nothing to forward to; once it does, the first state goes in full.
+	const bool ready = C::GetActiveControllerId() != -1;
+	if (!ready) {
+		return;
+	}
+	}
+
+	const uint32_t changed = state.buttons ^ last.buttons;
+	for (const auto button: BUTTONS) {
+		if ((changed & button) != 0) {
+			C::SetButton(id, button, (state.buttons & button) != 0);
+		}
+	}
+	constexpr C::Axis AXES[] = {C::Axis::LeftX, C::Axis::LeftY, C::Axis::RightX, C::Axis::RightY, C::Axis::TriggerLeft, C::Axis::TriggerRight};
+	for (size_t i = 0; i < 6; i++) {
+		if (state.axes[i] != last.axes[i]) {
+			C::SetAxis(id, AXES[i], state.axes[i]);
+		}
+	}
+	if (state.touch != last.touch || (state.touch && (state.touch_x != last.touch_x || state.touch_y != last.touch_y))) {
+	}
+		C::SetButton(id, PAD_BUTTON_TOUCH_PAD, (state.buttons & PAD_BUTTON_TOUCH_PAD) != 0);
+	}
+	last = state;
 }
 
+void StepPlayerMotion(int player) {
+		return;
+	}
+	std::lock_guard lock(g_mutex);
+		return;
+	}
 }
 
+HostPadFeedback GetPlayerFeedback(int player) {
+		return {};
+	}
 }
 
 } // namespace Kyty::Uwp::Pad

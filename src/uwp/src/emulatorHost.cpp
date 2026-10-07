@@ -1,25 +1,44 @@
 #include "emulatorHost.h"
 
+#include "common/archive.h"
+#include "common/systemInfo.h"
+#include "common/threads.h"
+#include "emulator.h"
+#include "fileAccess.h"
 #include "gameLibrary.h"
+#include "gameSource.h"
 #include "log.h"
+#include "settings.h"
 
 #include <windows.h>
 
 #include <dxgi1_3.h>
 #include <windows.ui.xaml.media.dxinterop.h>
 #include <winrt/Windows.ApplicationModel.Core.h>
+#include <winrt/Windows.ApplicationModel.h>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Storage.h>
 #include <winrt/Windows.UI.ViewManagement.h>
 #include <winrt/Windows.UI.Xaml.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <future>
 
+#include <io.h>
 
 namespace Kyty::Uwp {
 
 namespace core = winrt::Windows::UI::Core;
+
+namespace {
+
+bool IsAmdCpu() {
+	return Common::GetSystemInfo().ProcessorName.find("AMD") != std::string::npos;
+}
+
+} // namespace
 
 EmulatorHost& EmulatorHost::Get() {
 	static EmulatorHost host;
@@ -33,6 +52,51 @@ void EmulatorHost::Start(winrt::Windows::UI::Xaml::Controls::SwapChainPanel cons
 	m_start_ms   = GetTickCount64();
 	m_panel      = winrt::make_agile(panel);
 	m_dispatcher = core::CoreWindow::GetForCurrentThread().Dispatcher();
+	Log("starting %ls\n", game_dir.c_str());
+
+	const std::wstring local_state(winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path());
+	if (!SetCurrentDirectoryW(local_state.c_str())) {
+		Log("could not change to LocalState: %lu\n", GetLastError());
+	}
+		setvbuf(stdout, nullptr, _IONBF, 0);
+		_dup2(_fileno(stdout), _fileno(stderr));
+	}
+	m_log_generation++;
+
+	std::filesystem::path game_patch;
+	if (const auto title_id = ReadGame(game_dir).title_id; !title_id.empty()) {
+		if (IsFile(patch)) {
+			game_patch = patch;
+			Log("patches: %ls\n", patch.c_str());
+		}
+	}
+
+		// The emulator's main thread: the window logic runs here, not on the UI thread.
+		Common::InitializeThreads();
+
+		Emulator::RunOptions options;
+		options.app0_dir   = IsArchivePath(game_dir) ? Common::MakeArchivePath(game_dir) : game_dir;
+		options.elf        = "/app0/eboot.bin";
+		options.game_patch = game_patch;
+		auto& config         = options.config;
+		config.screen_width  = settings.screen_width;
+		config.screen_height = settings.screen_height;
+		if (!settings.user_name.empty() && settings.user_name.size() <= Config::MAX_USER_NAME_LENGTH) {
+			config.user_name = settings.user_name;
+		}
+		config.console_language          = std::min(settings.console_language, Config::MAX_CONSOLE_LANGUAGE);
+		config.vulkan_validation_enabled = settings.debug_layer; // the D3D12 debug layer
+		config.printf_direction          = settings.game_output ? Config::LogDirection::Console : Config::LogDirection::Silent;
+		// The fonts that stand in for the console's system fonts come with the package (uwp.cmake).
+		config.font_folder = std::filesystem::path(std::wstring(winrt::Windows::ApplicationModel::Package::Current().InstalledLocation().Path())) / L"fonts";
+		// The guest uses instructions only AMD CPUs have: on another CPU the emulator patches them (its --amd-cpu option).
+		config.amd_cpu_enabled = !IsAmdCpu();
+		Emulator::Run(options);
+
+		Log("emulator stopped\n");
+		(void)m_dispatcher.RunAsync(core::CoreDispatcherPriority::Normal, [] { winrt::Windows::UI::Xaml::Application::Current().Exit(); });
+	});
+	m_thread.detach();
 }
 
 void EmulatorHost::SetPanelSize(float width, float height, float scale_x, float scale_y) {

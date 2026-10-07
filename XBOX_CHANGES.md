@@ -15,3 +15,4 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | Change | What | Upstream files touched | Checked |
 | --- | --- | --- | --- |
 | UWP app: launcher | `src/uwp`, its own CMake project: a WinUI 2 launcher with a game library (game folders and `.zar` archives, also on a USB drive), settings, a game menu, an overlay, up to four Xbox controllers with the PS5 mapping and a trophies page; `uwp.ps1` builds, packages and installs through the Device Portal | none | PC and Series X: works with the controller |
+| UWP app: the emulator inside the app | `KYTY_BUILD_UWP` compiles the emulator into the app: `*FromApp` file and memory functions (never read-write-execute), a backend seam for the renderer, the Xbox controller as the guest's pad, audio through XAudio2, `kyty://run` activation | 37 files in 14 folders | PC and Series X: games boot, with sound |
