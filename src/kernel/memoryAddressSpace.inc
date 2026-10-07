@@ -838,6 +838,13 @@ public:
 		if (OpenForHostCopy(address, is_write)) {
 			return true;
 		}
+		// Fastest path, no system call and no lock: the window flags (xbox/lazyRegions.h). A window committed as a whole has no commit fault. If some
+		// page of it is protected, the fault is a page watcher's (or the guest's own protection): the next handler decides. Otherwise the fault raced
+		// with the commit and the access can be retried. (VirtualQuery below takes time in proportion to the run of equal pages around the address:
+		// hundreds of microseconds in guest memory, for each of thousands of page watcher faults per second.)
+		{
+			const auto flags = m_lazy.FlagsOf(address);
+			if ((flags & Xbox::Lazy::kFull) != 0) {
 				if ((flags & (Xbox::Lazy::kSwept | Xbox::Lazy::kEvicting)) == 0) {
 					return (flags & Xbox::Lazy::kProt) == 0;
 				}
@@ -846,6 +853,8 @@ public:
 				std::lock_guard lock(m_lazy_mutex);
 				LazyHost        host;
 				return m_lazy.Touch(address >> Xbox::Lazy::Regions::kWindowBits, host);
+			}
+		}
 		// Fast path without any lock: a fault on a page that is committed cannot be a commit fault. It is a page watcher or a bad access, and
 		// those are frequent; they must not queue up behind the lock below. (Unless another thread committed this window an instant ago.)
 		// Not for a window in the pager's store: another thread may just be bringing it back, and its pages are committed (zero) before they are
@@ -1930,6 +1939,9 @@ public:
 		};
 		// Fast path: every window of the range is committed as a whole and has no no-access page (the window flags, no lock, no system call).
 		// The copy lock keeps unmapping away, and the pager handles its own faults. Most host reads of guest memory (shader resource descriptors, buffer contents)
+		// are small and end here.
+		if (m_lazy.AllReadable(vaddr, size)) {
+			std::memcpy(data, reinterpret_cast<const void*>(vaddr), size);
 			return true;
 		}
 		std::vector<Segment>  segments;
@@ -1987,6 +1999,8 @@ public:
 		for (const auto& segment: segments) {
 			if (segment.kind != 2) {
 				std::memset(destination + (segment.address - vaddr), 0, segment.bytes);
+			} else if (m_lazy.AllReadable(segment.address, segment.bytes)) {
+				std::memcpy(destination + (segment.address - vaddr), reinterpret_cast<const void*>(segment.address), segment.bytes);
 			} else {
 				// HostCopyFromGuest takes a page it finds no-access for a page watcher's, opens it and hands it back to the page manager, which
 				// knows nothing of the pager: a window the pager swept would be left no-access for good, as if the guest had asked for that.
@@ -2065,6 +2079,7 @@ public:
 				} else {
 					HostCopyToGuest(address, source, bytes);
 				}
+			}
 		}
 		unpin();
 		return true;
