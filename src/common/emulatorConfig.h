@@ -125,6 +125,9 @@ struct ConfigOptions {
 	// model 6.4, 16-bit ops as 32-bit, no barycentrics, no mesh shaders), to reproduce Xbox
 	// problems on a PC.
 	bool xbox_gpu_limits_enabled = false;
+	// Debugging (D3D12 build): run merged geometry programs as compute shaders (the emulation of
+	// mesh shaders) even where the device has mesh shaders, to compare the two.
+	bool mesh_compute_forced = false;
 	// The pager (xbox/lazyRegions.h): when the lazily committed guest memory is above this many MB, the coldest of it is kept in a file instead of in memory.
 	// 0: off. kGuestRamBudgetAuto (not set): on where the app's memory limit is small (the Series X: 5 GiB), with that limit as the cap; off elsewhere.
 	uint32_t guest_ram_budget_mb = 0;
@@ -223,6 +226,7 @@ std::filesystem::path UserDataFolder();
 #if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
 bool RedZoneProtectionEnabled();
 bool XboxGpuLimitsEnabled();
+bool MeshComputeForced();
 uint32_t GuestRamBudgetMb();
 uint32_t GuestRamPagerMode();
 uint32_t GuestCommitLimitMb();

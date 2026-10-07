@@ -299,6 +299,10 @@ bool XboxGpuLimitsEnabled() {
 	return g_config != nullptr && g_config->xbox_gpu_limits_enabled;
 }
 
+bool MeshComputeForced() {
+	return g_config != nullptr && g_config->mesh_compute_forced;
+}
+
 uint32_t GuestRamBudgetMb() {
 	return g_config != nullptr ? g_config->guest_ram_budget_mb : 0;
 }

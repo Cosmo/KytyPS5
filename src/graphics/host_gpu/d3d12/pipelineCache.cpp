@@ -5,12 +5,15 @@
 #include "common/profiler.h"
 #include "graphics/guest_gpu/gpu_defs.h"
 #include "graphics/guest_gpu/hardwareContext.h"
+#include "graphics/shader/recompiler/HostShaderFeatures.h"
 #include "graphics/host_gpu/d3d12/d3d12Common.h"
+#include "graphics/host_gpu/d3d12/descriptorHeap.h"
 #include "graphics/host_gpu/d3d12/formats.h"
 #include "graphics/host_gpu/d3d12/graphicContext.h"
 #include "graphics/host_gpu/d3d12/render.h"
 #include "graphics/host_gpu/renderer/colorRenderTarget.h"
 #include "graphics/host_gpu/renderer/depthRenderTarget.h"
+#include "graphics/shader/recompiler/ir/MeshEmulation.h"
 #include "graphics/shader/rectListShader.h"
 
 #include <algorithm>
@@ -45,6 +48,8 @@ namespace {
 	    .max_viewport_width     = D3D12_VIEWPORT_BOUNDS_MAX,
 	    .max_viewport_height    = D3D12_VIEWPORT_BOUNDS_MAX,
 	    .mesh_shader_enabled    = graphics.mesh_shaders && compiler.SupportsMeshShaders(),
+	    // Without mesh shaders, merged geometry programs run as compute shaders.
+	    .mesh_compute_emulation = true,
 	    // D3D12 fixes the mesh shader limits.
 	    .max_mesh_invocations   = 128,
 	    .max_mesh_group_size_x  = 128,
@@ -408,6 +413,8 @@ std::wstring GraphicsPipelineName(const Stream&                             stre
 void RootLayout::Add(const IR::CompiledShaderInfo& program, bool program_runtime_data) {
 	push_constants = push_constants || UsesPushConstants(program);
 	runtime_data   = runtime_data || program_runtime_data;
+	// Guest memory by address: through the descriptor heap, or the guest buffer table.
+	const bool table = ShaderRecompiler::GetHostShaderFeatures().guest_pointer_table;
 	// The bindings in kind order, each sized as the SPIR-V emitter's DefineDescriptors declares
 	// it: buffers, images and samplers are arrays, every other kind is a single descriptor.
 	for (auto mask = program.bindings.descriptor_mask; mask != 0; mask &= mask - 1) {
@@ -448,6 +455,8 @@ std::size_t PipelineCache::RootLayoutHash::operator()(const RootLayout& layout) 
 		}
 	}
 	Mix(hash, (layout.push_constants ? 1u : 0u) | (layout.runtime_data ? 2u : 0u) |
+	              (layout.graphics ? 4u : 0u) | (layout.heap_indexing ? 8u : 0u) |
+	              (layout.guest_table ? 16u : 0u) |
 	return hash;
 }
 
@@ -476,6 +485,10 @@ std::size_t PipelineCache::GraphicsKeyHash::operator()(const GraphicsKey& key) c
     : m_graphics(graphics), m_compiler(graphics.device),
 	D3D12::Check(graphics.device->QueryInterface(IID_PPV_ARGS(&m_device)),
 	             "query ID3D12Device2");
+	// Shaders can only index the descriptor heap from shader model 6.6 (not on the Series X): below
+	// it, guest memory is read through a table of buffers. (Set before any shader is translated.)
+	auto features                = ShaderRecompiler::GetHostShaderFeatures();
+	features.guest_pointer_table = !m_compiler.SupportsHeapIndexing();
 	{
 		// A program of 32 lanes runs in a wave of up to WaveLaneCountMax lanes (64 on the Series X), where its active lanes can all be
 		// past the first 32: the first active lane then has to be looked for in all of them (a waterfall loop that reads an inactive
@@ -488,6 +501,7 @@ std::size_t PipelineCache::GraphicsKeyHash::operator()(const GraphicsKey& key) c
 	}
 	features.lane_shuffle_loop   = !m_compiler.SupportsDivergentLaneIndex(); // (below shader model 6.7 a lane shuffle needs the same lane number in every lane)
 	features.wave_ops_without_helper_lanes = !m_compiler.SupportsHelperLanesInWaveOps();
+	ShaderRecompiler::SetHostShaderFeatures(features);
 #if defined(KYTY_PLATFORM_UWP)
 	// Constant-alpha blend factors fail at pipeline creation on the Xbox (E_INVALIDARG, guard G4): the constant color factors stand in.
 	m_alpha_blend_factor = false;
@@ -779,6 +793,42 @@ ID3D12RootSignature* PipelineCache::GetRootSignature(const RootLayout& layout) {
 		parameter.DescriptorTable.pDescriptorRanges   = ranges->data();
 		parameters.push_back(parameter);
 	}
+	// The guest buffer table: UAV views over the persistent descriptors at the start of the view
+	// heap, which change as buffers come and go (a table that reads through them while the CPU
+	// writes new ones is what volatile descriptors are for).
+	D3D12_DESCRIPTOR_RANGE1 guest_range {};
+	if (layout.guest_table) {
+		guest_range.RangeType          = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+		static_assert(IR::GuestBufferTableSize == DescriptorHeap::BindlessViews);
+		guest_range.NumDescriptors     = IR::GuestBufferTableSize;
+		guest_range.BaseShaderRegister = 0;
+		guest_range.RegisterSpace      = IR::GuestBufferTableSpace;
+		guest_range.Flags              = D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE |
+		                                 D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE;
+		guest_range.OffsetInDescriptorsFromTableStart = 0;
+		D3D12_ROOT_PARAMETER1 parameter {};
+		parameter.ParameterType                       = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+		parameter.DescriptorTable.NumDescriptorRanges = 1;
+		parameter.DescriptorTable.pDescriptorRanges   = &guest_range;
+		parameters.push_back(parameter);
+	}
+	// The buffers of a mesh program run as a compute shader: root descriptors, whose registers
+	// are the ones the emitter gives them (IR::MeshEmulation).
+	if (layout.mesh_scratch != RootLayout::MeshScratch::None) {
+		const bool write = layout.mesh_scratch == RootLayout::MeshScratch::Write;
+			if (!write && space == IR::MeshEmulation::IndexSpace) {
+				continue;
+			}
+			D3D12_ROOT_PARAMETER1 parameter {};
+			parameter.ParameterType = write ? D3D12_ROOT_PARAMETER_TYPE_UAV
+			                                : D3D12_ROOT_PARAMETER_TYPE_SRV;
+			parameter.Descriptor.ShaderRegister = 0;
+			parameter.Descriptor.RegisterSpace  = space;
+			// The buffers go from written to read and back between the chunks of a draw.
+			parameter.Descriptor.Flags = D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE;
+			parameters.push_back(parameter);
+		}
+	}
 
 	D3D12_VERSIONED_ROOT_SIGNATURE_DESC desc {};
 	desc.Version                = D3D_ROOT_SIGNATURE_VERSION_1_1;
@@ -838,6 +888,40 @@ PipelineCache::Pipeline& PipelineCache::GetComputePipeline(const ShaderComputeIn
 	return *found->second;
 }
 
+PipelineCache::Pipeline& PipelineCache::GetMeshComputePipeline(const ShaderVertexInputInfo& vertex_info,
+                                                               const CompiledProgram&       program) {
+	// (Translate locks the cache itself.)
+	static const Shader skipped;
+	const auto&         shader = shader_ptr != nullptr ? *shader_ptr : skipped;
+	Common::LockGuard   lock(m_mutex);
+	auto [found, inserted] = m_compute_pipelines.try_emplace(program.id);
+	if (!inserted) {
+		return *found->second;
+	}
+	KYTY_PROFILER_BLOCK("D3D12 create mesh compute pipeline");
+	auto pipeline = std::make_unique<Pipeline>();
+	NameNewPipeline(*pipeline, fmt::format("ms as cs {:x}", program.id));
+	pipeline->trace.dxil = {&shader.dxil};
+	pipeline->layout.Add(vertex_info.stage.module->info, shader.dxil.requires_runtime_data);
+	pipeline->layout.mesh_scratch = RootLayout::MeshScratch::Write;
+	pipeline->root_signature      = GetRootSignature(pipeline->layout);
+	if (!shader.dxil.IsValid() || pipeline->root_signature == nullptr) {
+		found->second = std::move(pipeline);
+		return *found->second;
+	}
+
+	ComputePipelineStream stream {};
+	stream.root.value = pipeline->root_signature;
+	stream.cs.value   = Bytecode(shader.dxil);
+	PipelineName name;
+	name.Add(stream.cs.value);
+	const auto loaded_before = m_loaded_pipelines;
+	pipeline->pipeline = LoadOrCreate(name.Get(L'C'), {sizeof(stream), &stream}, {&shader.dxil});
+	CountNewPipeline(loaded_before, shader.from_cache);
+	found->second = std::move(pipeline);
+	return *found->second;
+}
+
 // Does the SPIR-V use OpGroupNonUniformBallot or OpGroupNonUniformBallotFindLSB (the waterfall loops of the pixel shaders that hung the GPU)?
 static bool UsesBallot(std::span<const uint32_t> spirv) {
 	for (size_t i = 5; i < spirv.size();) {
@@ -865,10 +949,18 @@ const PipelineCache::LinkedPrograms& PipelineCache::Link(const GraphicsPrograms&
 	}
 	KYTY_PROFILER_BLOCK("D3D12 link shaders");
 	using Kind = D3D12::LinkedStage::Kind;
+	// A mesh program run as a compute shader is drawn by its vertex stage, which reads its records.
+	const bool emulated = mesh && vertex_info.mesh.compute_emulation;
+	EXIT_IF(emulated && vertex.mesh_fetch == nullptr);
 	// The vertex stage flips Y/Z; the rect-list corners a GS adds are affine combinations of
 	// flipped positions, so they are flipped as well.
 	std::vector<D3D12::LinkedStage> stages {
+	    {emulated ? *vertex.mesh_fetch : *vertex.spirv, mesh && !emulated ? Kind::Mesh : Kind::Vertex,
+	     true, false, clip_halfz}};
 	std::vector<uint32_t>           geometry;
+		const auto parameters = ps_input_info != nullptr
+		                            ? RectListParameters(*ps_input_info, ps_input_info->stage.module->info)
+		                            : std::vector<RectListParameter> {};
 		stages.push_back({geometry, Kind::Geometry});
 	}
 	if (ps) {
@@ -890,10 +982,16 @@ std::unique_ptr<PipelineCache::Pipeline>
 PipelineCache::CreateGraphicsPipeline(const GraphicsKey& key, const ShaderVertexInputInfo& vs_input_info,
                                       const ShaderPixelInputInfo* ps_input_info,
 	const auto& params    = key.state.static_params;
+	const bool  mesh      = vs_input_info.stage.module->info.stage == ShaderType::Mesh;
+	// A mesh program run as a compute shader is drawn like any vertex stage (the one that reads its
+	// records), from a pipeline of its own.
+	const bool  emulated  = mesh && vs_input_info.mesh.compute_emulation;
+	const bool  native_mesh = mesh && !emulated;
 	auto pipeline             = std::make_unique<Pipeline>();
 	pipeline->layout.graphics = true;
 	NameNewPipeline(*pipeline, ps_input_info != nullptr
 	pipeline->trace.dxil  = {&linked.vertex};
+	pipeline->trace.spirv = {emulated ? programs.vertex[0].mesh_fetch : programs.vertex[0].spirv};
 	if (linked.watched) {
 		// the watchdog (gpu_hang_exit_seconds) logs how many draws of this pipeline finished
 		D3D12::GetGpuTrace().Watch(&pipeline->trace);
@@ -905,7 +1003,17 @@ PipelineCache::CreateGraphicsPipeline(const GraphicsKey& key, const ShaderVertex
 		pipeline->trace.dxil.push_back(&linked.pixel);
 		pipeline->trace.spirv.push_back(programs.pixel.spirv);
 	}
+	if (emulated) {
+		// Only the pixel stage has resources; the vertex stage reads the records, a root SRV.
+		pipeline->layout.runtime_data = linked.vertex.requires_runtime_data;
+		pipeline->layout.mesh_scratch = RootLayout::MeshScratch::Read;
+	} else {
+		pipeline->layout.Add(vs_input_info.stage.module->info,
+		                     linked.vertex.requires_runtime_data ||
+		                         linked.geometry.requires_runtime_data);
+	}
 	if (ps_input_info != nullptr) {
+		pipeline->layout.Add(ps_input_info->stage.module->info, linked.pixel.requires_runtime_data);
 	}
 	// The vertex stage reads the user clip planes from the push constants (PushData::UserClipPlaneDword).
 	pipeline->layout.push_constants = pipeline->layout.push_constants || vs_input_info.user_clip_planes != 0;
@@ -942,6 +1050,7 @@ PipelineCache::CreateGraphicsPipeline(const GraphicsKey& key, const ShaderVertex
 		}
 	}
 
+	if (native_mesh) {
 		MeshPipelineStream stream {};
 		stream.root.value = pipeline->root_signature;
 		stream.ms.value   = Bytecode(linked.vertex);

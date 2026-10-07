@@ -170,6 +170,7 @@ void EmulatorHost::Start(winrt::Windows::UI::Xaml::Controls::SwapChainPanel cons
 		// red zone below the guest's stack pointer (the emulator's --redzone option: the guest's code is patched to keep it clear).
 		config.red_zone_protection_enabled = true;
 		config.xbox_gpu_limits_enabled     = settings.xbox_gpu_limits;
+		config.mesh_compute_forced         = settings.mesh_compute;
 		config.guest_ram_budget_mb         = settings.guest_ram_budget_mb;
 		config.guest_ram_pager_mode        = settings.guest_ram_pager_mode;
 		config.guest_commit_limit_mb       = settings.guest_commit_limit_mb;

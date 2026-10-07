@@ -35,6 +35,8 @@ struct AppSettings {
 	bool haptic_rumble = true;
 	// Debugging, only in the file: the Xbox's shader limits on any GPU (Config::XboxGpuLimitsEnabled).
 	bool xbox_gpu_limits = false;
+	// Debugging, only in the file: merged geometry programs run as compute shaders even where the device has mesh shaders (Config::MeshComputeForced).
+	bool mesh_compute = false;
 	// Only in the file: guest memory above this many MB is kept in a file, the coldest first (Config::GuestRamBudgetMb). 0: off. Not set (0xFFFFFFFF):
 	// on where the app's memory limit is small (the Series X), with the limit as the cap; off on a PC.
 	uint32_t guest_ram_budget_mb = 0xFFFFFFFFu;

@@ -289,6 +289,10 @@ bool DxilCompiler::SupportsMeshShaders() const noexcept {
 	return m_shader_model >= SHADER_MODEL_6_5;
 }
 
+bool DxilCompiler::SupportsHeapIndexing() const noexcept {
+	return m_shader_model >= SHADER_MODEL_6_6;
+}
+
 bool DxilCompiler::SupportsDivergentLaneIndex() const noexcept {
 	return m_shader_model >= SHADER_MODEL_6_7;
 }

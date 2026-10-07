@@ -48,6 +48,9 @@ public:
 	[[nodiscard]] uint32_t                    AllocateBindlessView();
 	void                                      FreeBindlessView(uint32_t index);
 	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE BindlessView(uint32_t index) const noexcept;
+	// The first persistent descriptor, for a descriptor table over all of them (the heap is bound
+	// to `command` if it is not yet).
+	[[nodiscard]] D3D12_GPU_DESCRIPTOR_HANDLE BindlessTable(CommandBuffer& command);
 	[[nodiscard]] DescriptorRange AllocateSamplers(CommandBuffer& command, uint32_t count);
 	// A non-shader-visible view slot for clear operations, which read it while recording.
 	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE ScratchView() const noexcept;
