@@ -1,0 +1,174 @@
+#include "settingsPage.h"
+
+#include "fileAccess.h"
+#include "settings.h"
+
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Storage.Pickers.h>
+#include <winrt/Windows.Storage.h>
+#include <winrt/Windows.System.h>
+#include <winrt/Windows.UI.Core.h>
+#include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
+#include <winrt/Windows.UI.Xaml.Controls.h>
+#include <winrt/Windows.UI.Xaml.Input.h>
+#include <winrt/Windows.UI.Xaml.Markup.h>
+
+#include <algorithm>
+#include <array>
+#include <memory>
+#include <utility>
+
+namespace Kyty::Uwp {
+
+namespace {
+
+namespace xaml = winrt::Windows::UI::Xaml;
+
+struct Resolution {
+	uint32_t       width;
+	uint32_t       height;
+	const wchar_t* name;
+};
+constexpr std::array RESOLUTIONS = {
+};
+
+// By the system's language ID, as the desktop launcher lists them.
+constexpr std::array CONSOLE_LANGUAGES = {
+    L"Japanese",
+    L"English (United States)",
+    L"French (France)",
+    L"Spanish (Spain)",
+    L"German",
+    L"Italian",
+    L"Dutch",
+    L"Portuguese (Portugal)",
+    L"Russian",
+    L"Korean",
+    L"Chinese (Traditional)",
+    L"Chinese (Simplified)",
+    L"Finnish",
+    L"Swedish",
+    L"Danish",
+    L"Norwegian",
+    L"Polish",
+    L"Portuguese (Brazil)",
+    L"English (United Kingdom)",
+    L"Turkish",
+    L"Spanish (Latin America)",
+    L"Arabic",
+    L"French (Canada)",
+    L"Czech",
+    L"Hungarian",
+    L"Greek",
+    L"Romanian",
+    L"Thai",
+    L"Vietnamese",
+    L"Indonesian",
+};
+
+constexpr wchar_t SettingsMarkup[] = LR"xaml(
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  <Grid.RowDefinitions>
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="*" />
+  </Grid.RowDefinitions>
+struct SettingsState {
+};
+
+void ListFolders(const std::shared_ptr<SettingsState>& state);
+
+	auto& folders = state->settings.game_folders;
+	if (std::find(folders.begin(), folders.end(), path) == folders.end()) {
+		folders.push_back(path);
+		SaveSettings(state->settings);
+		state->folders_changed = true;
+		ListFolders(state);
+	}
+}
+
+// A row per game folder: the path, whether the app may read it, and Remove.
+void ListFolders(const std::shared_ptr<SettingsState>& state) {
+	if (state->settings.game_folders.empty()) {
+		xaml::Controls::TextBlock none;
+		none.Text(L"No folders added.");
+	}
+	for (size_t index = 0; index < state->settings.game_folders.size(); index++) {
+		auto folder = state->settings.game_folders[index];
+
+		xaml::Controls::TextBlock path;
+		path.Text(folder.make_preferred().wstring());
+		path.TextWrapping(xaml::TextWrapping::Wrap);
+		xaml::Controls::TextBlock status;
+		const auto error = ListError(folder);
+		status.Text(error == 0 ? winrt::hstring(L"Readable")
+		status.Style(xaml::Application::Current().Resources().Lookup(winrt::box_value(L"CaptionTextBlockStyle"))
+		                 .as<xaml::Style>());
+		xaml::Controls::StackPanel text;
+		text.Children().Append(path);
+		text.Children().Append(status);
+
+		xaml::Controls::Button remove;
+		remove.Content(winrt::box_value(L"Remove"));
+		remove.VerticalAlignment(xaml::VerticalAlignment::Center);
+		remove.Click([state, folder](auto const&, auto const&) {
+			auto& folders = state->settings.game_folders;
+			folders.erase(std::remove(folders.begin(), folders.end(), folder), folders.end());
+			SaveSettings(state->settings);
+			state->folders_changed = true;
+			ListFolders(state);
+		});
+
+		xaml::Controls::Grid row;
+		row.ColumnSpacing(16);
+		row.ColumnDefinitions().Append(xaml::Controls::ColumnDefinition());
+		xaml::Controls::ColumnDefinition button_column;
+		button_column.Width(xaml::GridLengthHelper::Auto());
+		row.ColumnDefinitions().Append(button_column);
+		row.Children().Append(text);
+		row.Children().Append(remove);
+		xaml::Controls::Grid::SetColumn(remove, 1);
+	}
+}
+
+} // namespace
+
+xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> back) {
+	auto page       = xaml::Markup::XamlReader::Load(SettingsMarkup).as<xaml::Controls::Grid>();
+	auto state      = std::make_shared<SettingsState>();
+	state->back     = std::move(back);
+	auto& settings  = state->settings;
+	const auto save = [state] { SaveSettings(state->settings); };
+
+
+		}
+	}
+	auto user_name = page.FindName(L"UserName").as<xaml::Controls::TextBox>();
+	user_name.Text(winrt::to_hstring(settings.user_name));
+		save();
+	});
+
+	}
+
+	ListFolders(state);
+
+
+	// Back: B, Escape or the window's back button (shown while the page is open).
+		if (!state->left) {
+			state->left = true;
+			state->back(state->folders_changed);
+		}
+	};
+	page.KeyDown([leave](auto const&, xaml::Input::KeyRoutedEventArgs const& args) {
+		if (args.Key() == winrt::Windows::System::VirtualKey::GamepadB ||
+		    args.Key() == winrt::Windows::System::VirtualKey::Escape) {
+			args.Handled(true);
+			leave();
+		}
+	});
+	});
+	return page;
+}
+
+} // namespace Kyty::Uwp

@@ -1,0 +1,377 @@
+#include "overlay.h"
+
+#include "emulatorHost.h"
+#include "input.h"
+#include "settings.h"
+
+#include <windows.h>
+#include <fileapifromapp.h>
+
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.System.h>
+#include <winrt/Windows.UI.Xaml.Documents.h>
+#include <winrt/Windows.UI.Xaml.Markup.h>
+#include <winrt/Windows.UI.Xaml.Media.h>
+#include <winrt/Windows.UI.Xaml.Shapes.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <deque>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace Kyty::Uwp {
+
+namespace {
+
+namespace xaml = winrt::Windows::UI::Xaml;
+
+constexpr auto   UPDATE_INTERVAL = std::chrono::milliseconds(250);
+constexpr size_t GRAPH_FRAMES    = 120;
+// The graph's range: a frame at 60 fps sits at a third of its height.
+constexpr double GRAPH_MAX_MS = 50.0;
+// The log lines kept; the settings choose how many of them show (overlay_log_lines, at least 2).
+constexpr size_t LOG_LINES    = 20;
+
+constexpr wchar_t OverlayMarkup[] = LR"xaml(
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      IsHitTestVisible="False" Visibility="Collapsed" Padding="24">
+  <Grid.Resources>
+    <SolidColorBrush x:Key="PanelBrush" Color="#D91F1F1F" />
+  </Grid.Resources>
+  <Grid.RowDefinitions>
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="*" />
+    <RowDefinition Height="Auto" />
+  </Grid.RowDefinitions>
+
+          Background="{StaticResource PanelBrush}">
+    <StackPanel Spacing="6">
+                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+        <TextBlock x:Name="RunTime" Style="{StaticResource CaptionTextBlockStyle}"
+                   Typography.NumeralAlignment="Tabular"
+                   Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}" />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Spacing="10">
+        <TextBlock x:Name="Fps" Style="{StaticResource SubtitleTextBlockStyle}" Typography.NumeralAlignment="Tabular" />
+        <TextBlock x:Name="FrameTime" Style="{StaticResource BodyTextBlockStyle}" VerticalAlignment="Bottom"
+                   Typography.NumeralAlignment="Tabular"
+                   Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}" />
+      </StackPanel>
+      <Grid x:Name="Graph" Height="48" Background="#14FFFFFF">
+        <Line x:Name="Budget" Stroke="#40FFFFFF" StrokeThickness="1" StrokeDashArray="3,3" />
+        <Polyline x:Name="Frames" Stroke="#7CC24D" StrokeThickness="1.5" />
+      </Grid>
+        <Grid.Resources>
+        </Grid.Resources>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="8" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="8" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+      </Grid>
+    </StackPanel>
+  </Border>
+
+          Background="{StaticResource PanelBrush}">
+    <StackPanel Spacing="4">
+                 Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}" />
+      <!-- One row per controller: its number, the controller symbol and its name, each in a column. -->
+      <Grid x:Name="Controllers" ColumnSpacing="8" RowSpacing="2">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+      </Grid>
+    </StackPanel>
+  </Border>
+
+               TextTrimming="CharacterEllipsis" Foreground="#D8DCE3" />
+  </Border>
+</Grid>)xaml";
+
+// The end of the emulator's log, read as it grows.
+class LogTail {
+public:
+	LogTail() { Open(); }
+	~LogTail() {
+		if (m_file != INVALID_HANDLE_VALUE) {
+			CloseHandle(m_file);
+		}
+	}
+	LogTail(const LogTail&)            = delete;
+	LogTail& operator=(const LogTail&) = delete;
+
+	// The last lines, after reading what was added.
+	const std::deque<std::string>& Update() {
+		// The log may not exist yet (the first run, or deleted): tried again until it does.
+		if (m_file == INVALID_HANDLE_VALUE && !Open()) {
+			return m_lines;
+		}
+		// The overlay opens the log before the emulator starts it anew (the last run's log until
+		// then): a new log (the host says so, or the file got shorter) is read from its end. When
+		// much was added, only its end matters (the emulator may log thousands of lines a second).
+		LARGE_INTEGER  size {};
+		LARGE_INTEGER  position {};
+		const uint32_t generation = EmulatorHost::Get().LogGeneration();
+		const bool     new_log    = generation != m_generation;
+		if (GetFileSizeEx(m_file, &size) &&
+		    SetFilePointerEx(m_file, LARGE_INTEGER {}, &position, FILE_CURRENT) &&
+		    (new_log || size.QuadPart < position.QuadPart ||
+		     size.QuadPart - position.QuadPart > MAX_UNREAD)) {
+			if (new_log || size.QuadPart < position.QuadPart) {
+				m_generation = generation;
+				m_lines.clear();
+			}
+			LARGE_INTEGER start {};
+			start.QuadPart = std::max<int64_t>(0, size.QuadPart - 4096);
+			SetFilePointerEx(m_file, start, nullptr, FILE_BEGIN);
+			m_partial.clear();
+			m_escape            = Escape::None;
+			m_skip_partial_line = start.QuadPart != 0;
+		}
+		char  buffer[16384];
+		DWORD read = 0;
+		while (ReadFile(m_file, buffer, sizeof(buffer), &read, nullptr) && read > 0) {
+			for (DWORD i = 0; i < read; i++) {
+				const char c = buffer[i];
+				// Without the terminal colours (ESC [ ... letter).
+				if (c == '\x1b') {
+					m_escape = Escape::Start;
+					continue;
+				}
+				if (m_escape == Escape::Start) {
+					m_escape = c == '[' ? Escape::Sequence : Escape::None;
+					continue;
+				}
+				if (m_escape == Escape::Sequence) {
+					if (c >= '@' && c <= '~') {
+						m_escape = Escape::None;
+					}
+					continue;
+				}
+				if (c == '\n') {
+					if (!m_skip_partial_line && !m_partial.empty()) {
+						if (m_lines.size() > LOG_LINES) {
+							m_lines.pop_front();
+						}
+					}
+					m_partial.clear();
+					m_skip_partial_line = false;
+				} else if (c != '\r' && m_partial.size() < 512) {
+					m_partial += c;
+				}
+			}
+		}
+		return m_lines;
+	}
+
+private:
+	bool Open() {
+		                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+		                             OPEN_EXISTING, nullptr);
+		if (m_file == INVALID_HANDLE_VALUE) {
+			return false;
+		}
+		// Start with the last few kilobytes rather than the whole log.
+		LARGE_INTEGER size {};
+		GetFileSizeEx(m_file, &size);
+		LARGE_INTEGER start {};
+		start.QuadPart = std::max<int64_t>(0, size.QuadPart - 4096);
+		SetFilePointerEx(m_file, start, nullptr, FILE_BEGIN);
+		m_skip_partial_line = start.QuadPart != 0;
+		return true;
+	}
+
+	static constexpr int64_t MAX_UNREAD = 64 * 1024;
+
+	enum class Escape { None, Start, Sequence };
+
+	HANDLE                  m_file       = INVALID_HANDLE_VALUE;
+	uint32_t                m_generation = EmulatorHost::Get().LogGeneration();
+	Escape                  m_escape     = Escape::None;
+	std::deque<std::string> m_lines;
+	std::string             m_partial;
+	bool                    m_skip_partial_line = false;
+};
+
+std::wstring Megabytes(uint64_t bytes) {
+}
+
+// "M:SS", or "H:MM:SS" after an hour.
+std::wstring Duration(uint64_t ms) {
+	const auto seconds = ms / 1000;
+	wchar_t    text[32];
+	if (seconds >= 3600) {
+		swprintf_s(text, L"%llu:%02llu:%02llu", seconds / 3600, seconds / 60 % 60, seconds % 60);
+	} else {
+		swprintf_s(text, L"%llu:%02llu", seconds / 60, seconds % 60);
+	}
+	return text;
+}
+
+// The overlay's scale for AppSettings::overlay_size (small, medium, large). Large is the system's
+// size, which the Xbox doubles for the TV.
+constexpr std::array<double, 3> OverlaySizes {0.6, 0.8, 1.0};
+
+} // namespace
+
+struct GameOverlay::State {
+	xaml::Controls::Grid       root {nullptr};
+	xaml::Controls::TextBlock  run_time {nullptr};
+	xaml::Controls::TextBlock  fps {nullptr};
+	xaml::Controls::TextBlock  frame_time {nullptr};
+	xaml::Controls::Grid       graph {nullptr};
+	xaml::Shapes::Line         budget {nullptr};
+	xaml::Shapes::Polyline     frames {nullptr};
+	xaml::Controls::TextBlock  memory {nullptr};
+	xaml::Controls::TextBlock  drawing_shaders {nullptr};
+	xaml::Controls::TextBlock  compute_shaders {nullptr};
+	xaml::Controls::TextBlock  pipelines {nullptr};
+	xaml::Controls::TextBlock  saved_pipelines {nullptr};
+	xaml::Controls::Grid       controllers {nullptr};
+	xaml::Controls::TextBlock  log {nullptr};
+	size_t                     log_lines = LOG_LINES;
+	xaml::DispatcherTimer      timer {nullptr};
+	std::unique_ptr<LogTail>   log_tail;
+	// The process's CPU time (100 ns units) and the time, at the last update.
+	uint64_t                              cpu_time = 0;
+	std::chrono::steady_clock::time_point cpu_time_at;
+
+	void Update();
+};
+
+void GameOverlay::State::Update() {
+
+		}
+	}
+
+	// Memory: on Xbox the limit is the app's budget; on a PC it's no real limit.
+	const uint64_t used  = winrt::Windows::System::MemoryManager::AppMemoryUsage();
+	const uint64_t limit = winrt::Windows::System::MemoryManager::AppMemoryUsageLimit();
+	memory.Text(Megabytes(used) +
+	            (limit < (uint64_t {64} << 30) ? L" of " + Megabytes(limit) : std::wstring()));
+
+	// CPU: the process's share of all processor cores since the last update.
+	FILETIME created {}, exited {}, kernel {}, user {};
+	if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user) != 0) {
+		const auto time = [](FILETIME t) {
+			return (static_cast<uint64_t>(t.dwHighDateTime) << 32u) | t.dwLowDateTime;
+		};
+		const uint64_t now_cpu = time(kernel) + time(user);
+		const auto     now     = std::chrono::steady_clock::now();
+		if (cpu_time != 0) {
+			const double wall = std::chrono::duration<double>(now - cpu_time_at).count() * 1e7 *
+			                    std::max(1u, std::thread::hardware_concurrency());
+			const double share = wall > 0.0 ? static_cast<double>(now_cpu - cpu_time) / wall : 0.0;
+			const auto   percent = static_cast<uint64_t>(std::lround(std::min(share, 1.0) * 100.0));
+			cpu.Text(std::to_wstring(percent) + L" %");
+		}
+		cpu_time    = now_cpu;
+		cpu_time_at = now;
+	}
+
+	}
+
+	controllers.Children().Clear();
+	controllers.RowDefinitions().Clear();
+	const auto connected = ConnectedControllers();
+	const auto add_row   = [this]() {
+		xaml::Controls::RowDefinition row;
+		row.Height(xaml::GridLengthHelper::Auto());
+		controllers.RowDefinitions().Append(row);
+		return static_cast<int32_t>(controllers.RowDefinitions().Size()) - 1;
+	};
+	const auto place = [this](xaml::FrameworkElement const& element, int32_t row, int32_t column) {
+		xaml::Controls::Grid::SetRow(element, row);
+		xaml::Controls::Grid::SetColumn(element, column);
+		controllers.Children().Append(element);
+	};
+	if (connected.empty()) {
+		xaml::Controls::TextBlock none;
+		none.Text(L"None connected");
+		xaml::Controls::Grid::SetColumnSpan(none, 3);
+		place(none, add_row(), 0);
+	}
+	const auto symbol = GetControllerSymbol();
+	for (const auto& controller: connected) {
+		const int32_t             row = add_row();
+		xaml::Controls::TextBlock number;
+		xaml::Documents::Typography::SetNumeralAlignment(number, xaml::FontNumeralAlignment::Tabular);
+		place(number, row, 0);
+		xaml::Controls::TextBlock icon;
+		icon.VerticalAlignment(xaml::VerticalAlignment::Center);
+		place(icon, row, 1);
+		xaml::Controls::TextBlock name;
+		name.Text(controller.name);
+		place(name, row, 2);
+	}
+}
+
+GameOverlay::GameOverlay(xaml::Controls::Grid const& page, uint32_t index,
+                         winrt::hstring const& game_name)
+    : m_state(std::make_shared<State>()) {
+	auto& state = *m_state;
+	state.root  = xaml::Markup::XamlReader::Load(OverlayMarkup).as<xaml::Controls::Grid>();
+	const auto find = [&state](const wchar_t* name) { return state.root.FindName(name); };
+	find(L"Game").as<xaml::Controls::TextBlock>().Text(game_name);
+	state.run_time         = find(L"RunTime").as<xaml::Controls::TextBlock>();
+	state.fps              = find(L"Fps").as<xaml::Controls::TextBlock>();
+	state.frame_time       = find(L"FrameTime").as<xaml::Controls::TextBlock>();
+	state.graph            = find(L"Graph").as<xaml::Controls::Grid>();
+	state.budget           = find(L"Budget").as<xaml::Shapes::Line>();
+	state.frames           = find(L"Frames").as<xaml::Shapes::Polyline>();
+	state.controllers      = find(L"Controllers").as<xaml::Controls::Grid>();
+	state.log              = find(L"Log").as<xaml::Controls::TextBlock>();
+	page.Children().InsertAt(index, state.root);
+
+	state.timer = xaml::DispatcherTimer();
+	state.timer.Interval(UPDATE_INTERVAL);
+	state.timer.Tick([weak = std::weak_ptr<State>(m_state)](auto const&, auto const&) {
+		if (auto shared = weak.lock()) {
+			shared->Update();
+		}
+	});
+}
+
+GameOverlay::~GameOverlay() {
+	m_state->timer.Stop();
+}
+
+void GameOverlay::Show(bool shown) {
+	auto& state = *m_state;
+	state.root.Visibility(shown ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
+	if (shown) {
+		if (state.log_tail == nullptr) {
+			state.log_tail = std::make_unique<LogTail>();
+		}
+		state.Update();
+		state.timer.Start();
+	} else {
+		state.timer.Stop();
+	}
+}
+
+bool GameOverlay::Shown() const {
+	return m_state->root.Visibility() == xaml::Visibility::Visible;
+}
+
+} // namespace Kyty::Uwp
