@@ -129,3 +129,9 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | D3D12: FSR 1 upscaling | For every game, FSR 1 scales and sharpens a picture smaller than the screen instead of the plain scale; off by default | `CMakeLists.txt`, `common/emulatorConfig.*` | Series X: works |
 | UWP app: the screen picture at the TV's size | The swap chain gets the size of the TV's mode, so a 4K picture reaches the screen at 4K instead of the window's 1080p | none | Series X: a 4K game reaches the screen at 3840 × 2160 |
 | UWP app: the games' clock at the TV's rate, no V-Sync on the Xbox | On the Xbox the games' vblank clock runs at the TV's own refresh (59.94 Hz), and frames show as soon as they are ready | `common/emulatorConfig.*`, `presentation/videoOut.cpp` | Series X: no picture skipped in 60 to 160 s runs |
+
+## Audio and video
+
+| Change | What | Upstream files touched | Checked |
+| --- | --- | --- | --- |
+| UWP app: the controller's headset | What a game plays on the DualSense's speaker plays on the Xbox controller's headset, and the headset's microphone is the DualSense's | `libs/audio.cpp` | Series X: the headset's speaker and microphone work in a game |

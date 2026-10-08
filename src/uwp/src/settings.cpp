@@ -96,6 +96,8 @@ AppSettings LoadSettings() {
 	read("app_memory_limit_mb", settings.app_memory_limit_mb);
 	read("impulse_triggers", settings.impulse_triggers);
 	read("haptic_rumble", settings.haptic_rumble);
+	read("headset_speaker", settings.headset_speaker);
+	read("headset_mic", settings.headset_mic);
 	return settings;
 }
 
@@ -143,6 +145,8 @@ void SaveSettings(const AppSettings& settings) {
 	json["gpu_crash_diagnostics"]      = settings.gpu_crash_diagnostics;
 	json["impulse_triggers"]           = settings.impulse_triggers;
 	json["haptic_rumble"]              = settings.haptic_rumble;
+	json["headset_speaker"]            = settings.headset_speaker;
+	json["headset_mic"]                = settings.headset_mic;
 	std::ofstream(SettingsPath(), std::ios::binary | std::ios::trunc) << json.dump(2);
 }
 

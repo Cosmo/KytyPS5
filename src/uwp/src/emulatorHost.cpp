@@ -136,6 +136,9 @@ void EmulatorHost::Start(winrt::Windows::UI::Xaml::Controls::SwapChainPanel cons
 			Log("patches: %ls\n", patch.c_str());
 		}
 	}
+	if (settings.headset_mic) {
+		RequestMicrophoneAccess();
+	}
 
 	// The TV's refresh over its whole number (59.94 / 60), read here on the UI thread, for the games' vblank clock on the Xbox (1 when not
 	// reported).

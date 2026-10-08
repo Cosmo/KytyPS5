@@ -33,6 +33,11 @@ struct AppSettings {
 	bool impulse_triggers = true;
 	// The settings page, Controller: the DualSense's haptic feedback as gentle rumble. On.
 	bool haptic_rumble = true;
+	// The settings page, Controller: the DualSense's speaker on a headset plugged into the controller. On.
+	bool headset_speaker = true;
+	// The settings page, Controller: the microphone of that headset as the DualSense's microphone. Off (Windows asks for the microphone when it
+	// is turned on).
+	bool headset_mic = false;
 	// Debugging, only in the file: the Xbox's shader limits on any GPU (Config::XboxGpuLimitsEnabled).
 	bool xbox_gpu_limits = false;
 	// Debugging, only in the file: which limits of the DXIL compiler xbox_gpu_limits applies (bit 0 shader model 6.4, bit 1 16-bit ops lowered; default 3).

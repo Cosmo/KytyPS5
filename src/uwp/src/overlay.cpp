@@ -123,6 +123,7 @@ constexpr wchar_t OverlayMarkup[] = LR"xaml(
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
       </Grid>
     </StackPanel>
@@ -302,6 +303,7 @@ struct GameOverlay::State {
 	xaml::Controls::Grid       controllers {nullptr};
 	xaml::Controls::TextBlock  log {nullptr};
 	size_t                     log_lines = LOG_LINES;
+	bool                       headset_mic_option = false; // the settings page's: the headset microphone as the controller's
 	xaml::DispatcherTimer      timer {nullptr};
 	std::unique_ptr<LogTail>   log_tail;
 	// The process's CPU time (100 ns units) and the time, at the last update.
@@ -386,6 +388,14 @@ void GameOverlay::State::Update() {
 		xaml::Controls::TextBlock name;
 		name.Text(controller.name);
 		place(name, row, 2);
+		if (controller.headset_mic) {
+			xaml::Controls::TextBlock headset;
+			headset.FontFamily(xaml::Media::FontFamily(HEADSET_SYMBOL_FONT));
+			headset.Text(HEADSET_SYMBOL);
+			headset.VerticalAlignment(xaml::VerticalAlignment::Center);
+			headset.Opacity(headset_mic_option ? 1.0 : 0.4);
+			place(headset, row, 3);
+		}
 	}
 }
 

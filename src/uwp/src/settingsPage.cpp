@@ -1,6 +1,7 @@
 #include "settingsPage.h"
 
 #include "fileAccess.h"
+#include "input.h"
 #include "settings.h"
 
 #include <winrt/Windows.Foundation.Collections.h>
@@ -183,6 +184,8 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		    {L"Syncs each frame to the display's refresh for smooth, even motion, at the cost of slightly higher input latency.",
 		     L"When off, frames are shown as soon as they're ready, with lower latency."});
 	}
+
+
 	auto user_name = page.FindName(L"UserName").as<xaml::Controls::TextBox>();
 	user_name.Text(winrt::to_hstring(settings.user_name));
 		save();
