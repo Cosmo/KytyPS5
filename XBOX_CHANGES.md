@@ -65,3 +65,9 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | D3D12: pipeline cache | The cache keeps no second copy of the pipeline descriptions, is saved while a game keeps compiling, is written outside the cache's lock and is kept across app updates, as upstream's | none | Series X: in every release since |
 | D3D12: upstream's performance counters | The D3D12 renderer counts what upstream counts in its Vulkan renderer: submits, GPU waits and their time, pipelines made and their time, draws and instances, dispatches, swap chain resizes | none | Series X: the overlay's Detailed view shows them |
 | D3D12: upstream's renderer changes | Upstream's later renderer changes, ported: tiled offsets without a surface z, sRGB transfer for linear VideoOut formats, the push data window, vertex formats in the pipeline key, GPU timeline queries only when needed, interrupt event data, tiler scratch buffers that only grow, fault records as guest addresses, waits for indirect dispatches that write memory, a sampler cache without a lock, presentation frames reused, dynamic state set only when it changes, pending depth clears before a depth target becomes a texel alias | `host_gpu/shaders/gpu_tiler_common.inc`, `shader/shader.cpp` | Series X: in every release since |
+
+## D3D12: images and textures
+
+| Change | What | Upstream files touched | Checked |
+| --- | --- | --- | --- |
+| D3D12: BC texture arrays on the Series X | The Series X's copies misplace small layers of BC texture arrays (shiny surfaces looked like mirrors); where a check at device creation finds this, the CPU writes those arrays' levels | `renderer/image/image.h` | Series X: shiny surfaces are matte again, as on the PC |

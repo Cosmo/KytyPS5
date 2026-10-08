@@ -35,6 +35,8 @@ struct ImageResource {
 	DXGI_FORMAT                        family   = DXGI_FORMAT_UNKNOWN;
 	std::vector<D3D12_RESOURCE_STATES> states;
 	uint64_t                           version = 0; // contents are current when equal to the image's
+	// In CPU-visible memory, written by the CPU (GraphicContext::cpu_written_block_arrays).
+	bool                               cpu_written = false;
 	// A view in an uncompressed format of the same block size on a block-compressed image (Vulkan's block-texel views, which a compute
 	// shader uses to write compressed blocks): one texel per block, so it is `width` x `height` at level 0, the image's size in blocks,
 	// and copies between it and the image's own resource go block for texel.
