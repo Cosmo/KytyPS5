@@ -9,6 +9,9 @@
 #include <cmath>
 #include <mutex>
 
+// The app's pad state goes to the emulator's controller library as host input (the library's keyboard-style path): each player's to the pad of
+// the player's user (Libs::Controller::HostPlayerId), player 1's always connected once the emulator started, the others' while their
+// controller is. The state is forwarded as changes, since every call adds a state to the pad's history.
 namespace Kyty::Uwp::Pad {
 
 namespace {
@@ -26,6 +29,9 @@ constexpr float PI               = 3.14159265f;
 constexpr float MAX_ANGLE = PI;
 constexpr float MAX_RATE  = 10.0f * PI;
 
+std::mutex                              g_mutex;
+std::array<HostPadState, MAX_PLAYERS> g_last {};
+std::array<bool, MAX_PLAYERS>         g_ready_before {};
 
 bool Valid(int player) {
 	return player >= 0 && player < MAX_PLAYERS;
@@ -66,23 +72,47 @@ Quat Target(const HostPadState& state) {
 	                AxisAngle(1.0f, 0.0f, 0.0f, -state.tilt_y * MAX_ANGLE));
 }
 
+struct Motion {
+	Quat     orientation {};
+};
+std::array<Motion, MAX_PLAYERS> g_motions {};
 
 // The motion sensors as the pad feels them: gravity in the pad's frame, and the turn per second (in the pad's frame too, as a gyroscope measures).
+void SendMotion(int player, const std::array<float, 3>& rate, uint64_t now) {
+	auto&       motion   = g_motions[player];
+	const Quat  up       = Multiply(Multiply(Conjugate(motion.orientation), {0.0f, STANDARD_GRAVITY, 0.0f, 0.0f}), motion.orientation);
 	const float accel[3] = {up.x, up.y, up.z};
+	C::SetSensor(C::HostPlayerId(player), C::Sensor::Accel, accel, now);
+	C::SetSensor(C::HostPlayerId(player), C::Sensor::Gyro, rate.data(), now);
+	motion.time = now;
 }
 
+// One step of a player's emulated pad toward `target`, at most MAX_RATE for the time since the last one. The controller library turns its own
 // orientation by the gyroscope's rate times the same time, so it follows the pad exactly.
+void StepMotion(int player, const Quat& target) {
+	auto&      motion = g_motions[player];
+	auto&      pad    = motion.orientation;
+	const auto now    = NowMicroseconds();
+	Quat       delta  = Multiply(Conjugate(pad), target);
 	if (delta.w < 0.0f) {
 		delta = {-delta.x, -delta.y, -delta.z, -delta.w}; // the shorter way round
 	}
 	const float half_sin = std::sqrt(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
 	const float angle    = 2.0f * std::atan2(half_sin, delta.w);
 	if (angle < 1e-4f) {
+		if (!motion.settled) {
+			pad = target;
+			SendMotion(player, {0.0f, 0.0f, 0.0f}, now); // at rest: the turning stops
+			motion.settled = true;
 		}
 		return;
 	}
 	// The library ignores a gyroscope sample that comes long after the one before: a motion starts with a sample at rest, the first step
 	// follows on the next poll.
+	const uint64_t elapsed = now - motion.time;
+	if (motion.settled || now <= motion.time || elapsed > 90000) {
+		SendMotion(player, {0.0f, 0.0f, 0.0f}, now);
+		motion.settled = false;
 		return;
 	}
 	const float dt   = static_cast<float>(elapsed) * 0.000001f;
@@ -90,20 +120,38 @@ Quat Target(const HostPadState& state) {
 	const float x    = delta.x / half_sin;
 	const float y    = delta.y / half_sin;
 	const float z    = delta.z / half_sin;
+	pad              = Multiply(pad, AxisAngle(x, y, z, step));
+	const float norm = std::sqrt(pad.x * pad.x + pad.y * pad.y + pad.z * pad.z + pad.w * pad.w);
+	pad              = {pad.x / norm, pad.y / norm, pad.z / norm, pad.w / norm};
+	SendMotion(player, {x * step / dt, y * step / dt, z * step / dt}, now);
 }
 
 } // namespace
 
+void SetPlayerConnected(int player, bool connected) {
+	// Player 1's pad is always connected (as the keyboard's is on a desktop); the others sign their user in when they first connect.
+	if (Valid(player)) {
+		C::SetHostPlayerConnected(player, connected);
+	}
 }
 
 void SetPlayerState(int player, const HostPadState& state) {
+	if (!Valid(player)) {
+		return;
 	}
 	std::lock_guard lock(g_mutex);
 	// Until the emulator's controller library exists there is nothing to forward to; once it does, the first state goes in full.
 	const bool ready = C::GetActiveControllerId() != -1;
 	if (!ready) {
+		g_ready_before[player] = false;
 		return;
 	}
+	const auto id   = C::HostPlayerId(player);
+	auto&      last = g_last[player];
+	if (!g_ready_before[player]) {
+		last                   = {};
+		g_ready_before[player] = true;
+		g_motions[player]      = {};
 	}
 
 	const uint32_t changed = state.buttons ^ last.buttons;
@@ -126,16 +174,20 @@ void SetPlayerState(int player, const HostPadState& state) {
 }
 
 void StepPlayerMotion(int player) {
+	if (!Valid(player)) {
 		return;
 	}
 	std::lock_guard lock(g_mutex);
 		return;
 	}
+	StepMotion(player, Target(g_last[player]));
 }
 
 HostPadFeedback GetPlayerFeedback(int player) {
+	if (!Valid(player)) {
 		return {};
 	}
+	const auto feedback = C::GetHostFeedback(player);
 }
 
 } // namespace Kyty::Uwp::Pad

@@ -140,3 +140,9 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | UWP app: audio output | Upstream's audio output option (TV, AV amplifier 7.1, sound bar 5.1, headphones) in Settings › System | none | No test recorded |
 | UWP app: 3D audio | Upstream's 3D audio in Settings › System, off by default | `CMakeLists.txt` | No test recorded |
 | UWP app: Short videos | A Testing switch: videos of the system video player end one second after they start, so intros pass quickly | `common/emulatorConfig.*`, `libs/avPlayer.cpp` | Series X: logo and loading videos end after a second |
+
+## UWP app: games and the library
+
+| Change | What | Upstream files touched | Checked |
+| --- | --- | --- | --- |
+| UWP app: local co-op | Up to four Xbox controllers play a game together, each a player with its own user and pad, on upstream's local multiplayer | `libs/audio.cpp`, `libs/controller.*`, `libs/libUserService.cpp` | Four controllers in a game, each its own player |
