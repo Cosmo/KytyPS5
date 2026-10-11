@@ -176,3 +176,4 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | Change | What | Upstream files touched | Checked |
 | --- | --- | --- | --- |
 | UWP app: what is going on, in the overlay | The overlay's sections: Frame, Resolution (Internal, Scaled, Display), System, RAM in its parts, Swap file, Shaders, Pipelines and Waiting; small and without the log by default, tabular digits | `kernel/memory.*`, `kernel/memoryAddressSpace.inc` | Series X: works |
+| UWP app: the overlay's settings in the game menu | The game menu changes the overlay during a game with the settings page's tiles | none | Series X: works |

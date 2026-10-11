@@ -5,6 +5,8 @@
 #include "fileAccess.h"
 #include "folderPanel.h"
 #include "input.h"
+#include "overlay.h"
+#include "settingTiles.h"
 #include "settings.h"
 #include "trophiesPage.h"
 #include "xboxLook.h"

@@ -44,6 +44,7 @@
 #include <winrt/Windows.UI.Composition.h>
 #include <winrt/Windows.UI.Xaml.Hosting.h>
 #include <winrt/Windows.UI.Xaml.Media.Animation.h>
+#include <winrt/Windows.UI.Xaml.Media.h>
 #include <winrt/Windows.UI.Xaml.Shapes.h>
 
 #include <algorithm>
@@ -167,6 +168,7 @@ constexpr wchar_t GameMarkup[] = LR"xaml(
         <RowDefinition Height="Auto" />
         <RowDefinition Height="*" />
       </Grid.RowDefinitions>
+      <TextBlock x:Name="MenuCaption" Text="Game menu" Style="{StaticResource CaptionTextBlockStyle}"
                  Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}" />
       <TextBlock x:Name="MenuTitle" Grid.Row="1" Style="{StaticResource SubtitleTextBlockStyle}"
                  MaxLines="2" TextTrimming="CharacterEllipsis" Margin="0,4,0,20" />
@@ -176,6 +178,7 @@ constexpr wchar_t GameMarkup[] = LR"xaml(
       </ScrollViewer>
       <!-- Trophies: the running game's progress and trophies (ShowGameTrophies). -->
       <Grid x:Name="MenuTrophies" Grid.Row="2" Visibility="Collapsed" />
+      <StackPanel x:Name="MenuList" Grid.Row="2">
         <ListView x:Name="MenuItems" SelectionMode="None" IsItemClickEnabled="True" Margin="-12,0">
           <ListView.ItemContainerStyle>
             <Style TargetType="ListViewItem">
@@ -536,6 +539,38 @@ winrt::fire_and_forget ShowStartScreen(xaml::Controls::Grid page, std::filesyste
 	storyboard.Begin();
 }
 
+// In Segoe MDL2 Assets.
+constexpr wchar_t CHEVRON_RIGHT[] = {0xE76C, 0};
+
+// An entry of the game menu; `more` adds the chevron of an entry that opens a submenu.
+xaml::Controls::ListViewItem MenuEntry(const wchar_t* text, bool more = false) {
+	xaml::Controls::ListViewItem entry;
+	entry.HorizontalContentAlignment(xaml::HorizontalAlignment::Stretch);
+	xaml::Controls::Grid content;
+	content.ColumnDefinitions().Append(xaml::Controls::ColumnDefinition());
+	xaml::Controls::ColumnDefinition chevron_column;
+	chevron_column.Width(xaml::GridLengthHelper::Auto());
+	content.ColumnDefinitions().Append(chevron_column);
+	xaml::Controls::TextBlock label;
+	label.Text(text);
+	content.Children().Append(label);
+	if (more) {
+		xaml::Controls::FontIcon chevron;
+		chevron.FontFamily(xaml::Media::FontFamily(L"Segoe MDL2 Assets"));
+		chevron.Glyph(CHEVRON_RIGHT);
+		chevron.FontSize(12);
+		chevron.VerticalAlignment(xaml::VerticalAlignment::Center);
+		xaml::Controls::Grid::SetColumn(chevron, 1);
+		content.Children().Append(chevron);
+	}
+	entry.Content(content);
+	return entry;
+}
+
+void FocusControl(xaml::DependencyObject const& target) {
+	if (auto control = target.try_as<xaml::Controls::Control>()) {
+		control.Focus(xaml::FocusState::Keyboard);
+	}
 }
 
 // The game menu's views: its entries, Overlay, Graphics, Controllers (and its DSU servers) and Trophies.
@@ -556,6 +591,14 @@ constexpr double MENU_OVERLAY_DIM = 0.72;
 // Sets up the game menu and the overlay of the page of `game`.
 void SetUpGameMenu(xaml::Controls::Grid const& page, GameEntry const& game, winrt::hstring const& title) {
 	auto menu_title    = page.FindName(L"MenuTitle").as<xaml::Controls::TextBlock>();
+	auto menu          = page.FindName(L"Menu").as<xaml::UIElement>();
+	auto dim           = page.FindName(L"MenuDim").as<xaml::UIElement>();
+	auto panel         = page.FindName(L"MenuPanel").as<xaml::FrameworkElement>();
+	auto list          = page.FindName(L"MenuList").as<xaml::UIElement>();
+	auto items         = page.FindName(L"MenuItems").as<xaml::Controls::ListView>();
+	auto status        = page.FindName(L"MenuStatus").as<xaml::UIElement>();
+	auto settings_view = page.FindName(L"MenuSettings").as<xaml::UIElement>();
+	auto tiles         = page.FindName(L"MenuTiles").as<xaml::Controls::StackPanel>();
 	auto text          = page.FindName(L"MenuText").as<xaml::Controls::StackPanel>();
 	auto trophies_view = page.FindName(L"MenuTrophies").as<xaml::Controls::Grid>();
 	menu_title.Text(title);
@@ -565,6 +608,7 @@ void SetUpGameMenu(xaml::Controls::Grid const& page, GameEntry const& game, winr
 	page.Children().IndexOf(menu, menu_index);
 	auto overlay = std::make_shared<GameOverlay>(page, menu_index, title);
 	overlay->Show(OverlayShown());
+	const auto toggle_overlay = [overlay] {
 		const bool shown = !overlay->Shown();
 		overlay->Show(shown);
 		SetOverlayShown(shown);
@@ -592,6 +636,8 @@ void SetUpGameMenu(xaml::Controls::Grid const& page, GameEntry const& game, winr
 		line.IsTabStop(false);
 	}
 	for (const auto& entry: {resume, settings, graphics, controllers, trophies, line, compile, dump, quit}) {
+		items.Items().Append(entry);
+	}
 	// What each entry does, next to the panel while it has the focus.
 	struct EntryText {
 		xaml::Controls::ListViewItem entry;
@@ -625,6 +671,7 @@ void SetUpGameMenu(xaml::Controls::Grid const& page, GameEntry const& game, winr
 			}
 		}
 	});
+
 	// Overlay's and Graphics' panel goes to the right and its text to the left of it, the game a little less dim: the overlay at the top left
 	// and the game stay in view.
 	// The tiles go when another view shows (Controllers' follow the controllers while they are there).
@@ -650,10 +697,20 @@ void SetUpGameMenu(xaml::Controls::Grid const& page, GameEntry const& game, winr
 		                : view == MenuView::Servers     ? winrt::hstring(L"Remote Controllers")
 		                : view == MenuView::Trophies    ? winrt::hstring(L"Trophies")
 		                                                : title);
+	};
 	const auto in_subview = [current_view] { return *current_view != MenuView::Entries; };
+	// The overlay's tiles, made anew each time so that they show the current values; a change shows at once.
 	const auto open_settings = [set_view, tiles, text, overlay] {
 		set_view(MenuView::Overlay);
+		auto values = std::make_shared<AppSettings>(LoadSettings());
 		AddOverlaySettings(tiles, tiles, text, values, [values, overlay] {
+			SaveSettings(*values);
+			overlay->Apply(*values);
+			overlay->Show(OverlayShown());
+		});
+		tiles.UpdateLayout();
+		FocusControl(tiles.Children().GetAt(0));
+	};
 	// The graphics settings a running game takes at once (gameGraphics.cpp).
 	const auto open_graphics = [set_view, tiles, text] {
 		set_view(MenuView::Graphics);
@@ -699,8 +756,11 @@ void SetUpGameMenu(xaml::Controls::Grid const& page, GameEntry const& game, winr
 		                     : *current_view == MenuView::Graphics    ? 2
 		                                                              : 1;
 		set_view(MenuView::Entries);
+		items.UpdateLayout();
 		FocusControl(items.ContainerFromIndex(from));
+	};
 
+	const auto show = [menu, items, set_view](bool open) {
 		if (!open) {
 			set_view(MenuView::Entries);
 		}
@@ -709,6 +769,7 @@ void SetUpGameMenu(xaml::Controls::Grid const& page, GameEntry const& game, winr
 		if (open) {
 			set_view(MenuView::Entries);
 			menu.UpdateLayout();
+			FocusControl(items.ContainerFromIndex(0));
 		}
 	};
 	const auto is_open = [menu] { return menu.Visibility() == xaml::Visibility::Visible; };
@@ -733,7 +794,15 @@ void SetUpGameMenu(xaml::Controls::Grid const& page, GameEntry const& game, winr
 
 	items.ItemClick([show, open_settings, open_graphics, open_controllers, open_trophies, status, items, resume, settings, graphics, controllers,
 	                 trophies, compile, dump, quit](auto const&, xaml::Controls::ItemClickEventArgs const& args) {
+		// The entry, or its content: an entry is its own container, and the list may report either.
+		const auto clicked = args.ClickedItem();
+		const auto is      = [&clicked](xaml::Controls::ListViewItem const& entry) { return clicked == entry || clicked == entry.Content(); };
+		if (is(resume)) {
 			show(false);
+			return;
+		}
+		if (is(settings)) {
+			open_settings();
 			return;
 		}
 		if (is(graphics)) {
@@ -769,6 +838,8 @@ void SetUpGameMenu(xaml::Controls::Grid const& page, GameEntry const& game, winr
 			timer.Start();
 			return;
 		}
+		if (is(dump)) {
+		if (!is(quit)) {
 			return;
 		}
 		items.IsEnabled(false);
@@ -784,6 +855,9 @@ void SetUpGameMenu(xaml::Controls::Grid const& page, GameEntry const& game, winr
 			args.Handled(true);
 			if (in_subview()) {
 				close_subview();
+			} else {
+				show(false);
+			}
 		}
 	});
 	winrt::Windows::UI::Core::CoreWindow::GetForCurrentThread().KeyDown(

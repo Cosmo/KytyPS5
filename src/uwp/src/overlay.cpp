@@ -3,6 +3,7 @@
 #include "emulatorHost.h"
 #include "fileAccess.h"
 #include "input.h"
+#include "settingTiles.h"
 #include "settings.h"
 
 #include "common/emulatorConfig.h"
@@ -26,6 +27,7 @@
 #include <cmath>
 #include <cstdio>
 #include <deque>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -62,8 +64,11 @@ constexpr wchar_t OverlayMarkup[] = LR"xaml(
     <RowDefinition Height="Auto" />
   </Grid.RowDefinitions>
 
+  <!-- Its parts by AppSettings::overlay_detail: the frame rate alone (in a box that fits it); with the graph and Compact; with the game,
+  <Border x:Name="StatsPanel" Width="300" HorizontalAlignment="Left" VerticalAlignment="Top" Padding="12"
           Background="{StaticResource PanelBrush}">
     <StackPanel Spacing="6">
+      <StackPanel x:Name="Header">
         <TextBlock Typography.NumeralAlignment="Tabular" x:Name="Game" Style="{StaticResource BodyTextBlockStyle}" FontWeight="SemiBold"
                    TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
         <TextBlock x:Name="RunTime" Style="{StaticResource CaptionTextBlockStyle}"
@@ -160,12 +165,30 @@ constexpr wchar_t OverlayMarkup[] = LR"xaml(
         <TextBlock Typography.NumeralAlignment="Tabular" x:Name="Cpu" Grid.Row="9" Grid.Column="2" />
         <TextBlock Typography.NumeralAlignment="Tabular" x:Name="Disk" Grid.Row="10" Grid.Column="2" />
       </Grid>
+      <!-- Compact: the GPU's time per frame, RAM in use and the game's memory in the swap file (where there is one), as in Statistics. -->
+      <Grid x:Name="Compact" ColumnSpacing="12" Visibility="Collapsed">
+        <Grid.Resources>
+          <Style TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
+            <Setter Property="TextWrapping" Value="NoWrap" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+          </Style>
+        </Grid.Resources>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
         <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="0" Text="GPU time" />
         <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="1" Text="RAM" />
         <TextBlock Typography.NumeralAlignment="Tabular" x:Name="CompactSwapLabel" Grid.Row="2" Text="Swap file" />
         <TextBlock Typography.NumeralAlignment="Tabular" x:Name="CompactGpuTime" Grid.Row="0" Grid.Column="1" />
         <TextBlock Typography.NumeralAlignment="Tabular" x:Name="CompactMemory" Grid.Row="1" Grid.Column="1" />
         <TextBlock Typography.NumeralAlignment="Tabular" x:Name="CompactSwap" Grid.Row="2" Grid.Column="1" />
+      </Grid>
     </StackPanel>
   </Border>
 
@@ -185,6 +208,7 @@ constexpr wchar_t OverlayMarkup[] = LR"xaml(
     </StackPanel>
   </Border>
 
+  <Border x:Name="LogPanel" Grid.Row="2" Padding="12,8" Background="{StaticResource PanelBrush}">
     <TextBlock Typography.NumeralAlignment="Tabular" x:Name="Log" FontFamily="Consolas" FontSize="12" LineHeight="16" TextWrapping="NoWrap"
                TextTrimming="CharacterEllipsis" Foreground="#D8DCE3" />
   </Border>
@@ -395,6 +419,12 @@ std::wstring Duration(uint64_t ms) {
 // The overlay's scale for AppSettings::overlay_size (small, medium, large). Large is the system's
 // size, which the Xbox doubles for the TV.
 constexpr std::array<double, 3> OverlaySizes {0.6, 0.8, 1.0};
+// The width of the performance box (StatsPanel) when it shows more than the frame rate.
+constexpr double STATS_WIDTH = 300.0;
+
+xaml::Visibility VisibleIf(bool shown) {
+	return shown ? xaml::Visibility::Visible : xaml::Visibility::Collapsed;
+}
 
 	// color metadata (DCC/CMASK) the CPU waited to read back, and the checks of it the GPU made instead (upstream's rows);
 	STAT_COLOR_READBACKS,
@@ -418,7 +448,21 @@ std::wstring SwapPoolText(const MemoryTotals& totals, std::wstring size) {
 } // namespace
 
 struct GameOverlay::State {
+	xaml::Controls::Grid       page {nullptr};
 	xaml::Controls::Grid       root {nullptr};
+	xaml::Controls::Border     stats_panel {nullptr};
+	xaml::UIElement            header {nullptr};
+	xaml::Controls::Grid       compact {nullptr};
+	xaml::Controls::TextBlock  compact_gpu_time {nullptr};
+	xaml::Controls::TextBlock  compact_memory {nullptr};
+	xaml::UIElement            compact_swap_label {nullptr};
+	xaml::Controls::TextBlock  compact_swap {nullptr};
+	xaml::UIElement            controllers_panel {nullptr};
+	xaml::UIElement            log_panel {nullptr};
+	uint32_t                   detail            = OVERLAY_FULL;
+	bool                       log_shown         = true;
+	bool                       controllers_shown = true;
+	double                     scale             = 1.0;
 	xaml::Controls::TextBlock  run_time {nullptr};
 	xaml::Controls::TextBlock  fps {nullptr};
 	xaml::Controls::TextBlock  frame_time {nullptr};
@@ -474,7 +518,10 @@ struct GameOverlay::State {
 
 	void Update();
 	void UpdateRates(const MemoryTotals& totals);
+	void UpdateControllers();
 	void ShowSwapFile(bool shown);
+	void SetScale(double value);
+	void Fit(double width, double height);
 };
 
 void GameOverlay::State::Update() {
@@ -536,9 +583,29 @@ void GameOverlay::State::Update() {
 		new_pipelines.Text(Count(statistics->pipelines - std::min(statistics->cached_pipelines, statistics->pipelines)));
 		saved_pipelines.Text(Count(statistics->saved_pipelines));
 	}
+	if (detail == OVERLAY_COMPACT) {
+		compact_gpu_time.Text(gpu_time.Text());
+		compact_memory.Text(memory.Text());
+		compact_swap.Text(swapped_memory.Text());
+	}
+
+	// The parts the settings hide are not filled; the log is read again from its end when it shows again.
+	if (controllers_shown) {
+		UpdateControllers();
+	}
+	if (log_shown) {
+		std::wstring text;
+		const auto&  lines = log_tail->Update();
+		for (size_t i = lines.size() > log_lines ? lines.size() - log_lines : 0; i < lines.size(); i++) {
+			text += (text.empty() ? L"" : L"\n") + std::wstring(winrt::to_hstring(lines[i]));
+		}
+		log.Text(text);
+	}
+}
 
 // One row per connected controller, by player (ConnectedControllers): its player, the controller symbol, its name and, with a headset, the
 // headset symbol.
+void GameOverlay::State::UpdateControllers() {
 	controllers.Children().Clear();
 	controllers.RowDefinitions().Clear();
 	const auto connected = ConnectedControllers();
@@ -658,19 +725,47 @@ void GameOverlay::State::ShowSwapFile(bool shown) {
 		}
 	}
 	statistics.RowDefinitions().GetAt(SWAP_GAP_ROW).Height(xaml::GridLengthHelper::FromPixels(shown ? 8.0 : 0.0));
+	compact_swap_label.Visibility(visibility);
+	compact_swap.Visibility(visibility);
 	Set(STAT_SWAP_POOL, SwapPoolText(totals, Bytes(totals.pool_bytes)));
 	Set(STAT_COLOR_READBACKS, Formatted(L"%.0f ms/s  (%.0f/s)", rate(Counter::ColorMetadataReadbackNs) / 1e6,
 	                                    rate(Counter::ColorMetadataReadbacks)));
 	Set(STAT_COLOR_CHECKS, Formatted(L"%.0f/s", rate(Counter::ColorMetadataChecks)));
 }
 
+// The overlay's size: below the system's size, laid out over the page enlarged by 1 / scale, then scaled down to fit.
+void GameOverlay::State::SetScale(double value) {
+	if (value == scale) {
+		return;
+	}
+	scale = value;
+	}
+}
+
+void GameOverlay::State::Fit(double width, double height) {
+	if (scale != 1.0 && width > 0.0 && height > 0.0) {
+		root.Width(width / scale);
+		root.Height(height / scale);
+	}
+}
+
 GameOverlay::GameOverlay(xaml::Controls::Grid const& page, uint32_t index,
                          winrt::hstring const& game_name)
     : m_state(std::make_shared<State>()) {
 	auto& state = *m_state;
+	state.page  = page;
 	state.root  = xaml::Markup::XamlReader::Load(OverlayMarkup).as<xaml::Controls::Grid>();
 	const auto find = [&state](const wchar_t* name) { return state.root.FindName(name); };
 	find(L"Game").as<xaml::Controls::TextBlock>().Text(game_name);
+	state.stats_panel        = find(L"StatsPanel").as<xaml::Controls::Border>();
+	state.header             = find(L"Header").as<xaml::UIElement>();
+	state.compact            = find(L"Compact").as<xaml::Controls::Grid>();
+	state.compact_gpu_time   = find(L"CompactGpuTime").as<xaml::Controls::TextBlock>();
+	state.compact_memory     = find(L"CompactMemory").as<xaml::Controls::TextBlock>();
+	state.compact_swap_label = find(L"CompactSwapLabel").as<xaml::UIElement>();
+	state.compact_swap       = find(L"CompactSwap").as<xaml::Controls::TextBlock>();
+	state.controllers_panel  = find(L"ControllersPanel").as<xaml::UIElement>();
+	state.log_panel          = find(L"LogPanel").as<xaml::UIElement>();
 	state.run_time         = find(L"RunTime").as<xaml::Controls::TextBlock>();
 	state.fps              = find(L"Fps").as<xaml::Controls::TextBlock>();
 	state.frame_time       = find(L"FrameTime").as<xaml::Controls::TextBlock>();
@@ -707,6 +802,11 @@ GameOverlay::GameOverlay(xaml::Controls::Grid const& page, uint32_t index,
 	state.controllers      = find(L"Controllers").as<xaml::Controls::Grid>();
 	state.log              = find(L"Log").as<xaml::Controls::TextBlock>();
 	page.Children().InsertAt(index, state.root);
+	page.SizeChanged([weak = std::weak_ptr<State>(m_state)](auto const&, xaml::SizeChangedEventArgs const& args) {
+		if (auto shared = weak.lock()) {
+			shared->Fit(args.NewSize().Width, args.NewSize().Height);
+		}
+	});
 
 	state.timer = xaml::DispatcherTimer();
 	state.timer.Interval(UPDATE_INTERVAL);
@@ -715,6 +815,7 @@ GameOverlay::GameOverlay(xaml::Controls::Grid const& page, uint32_t index,
 			shared->Update();
 		}
 	});
+	Apply(LoadSettings());
 }
 
 GameOverlay::~GameOverlay() {
@@ -739,8 +840,33 @@ bool GameOverlay::Shown() const {
 	return m_state->root.Visibility() == xaml::Visibility::Visible;
 }
 
+void GameOverlay::Apply(const AppSettings& settings) {
+	auto& state              = *m_state;
+	state.log_shown          = settings.overlay_log;
+	state.controllers_shown  = settings.overlay_controllers;
+	state.log_lines          = std::clamp<size_t>(settings.overlay_log_lines, 2, LOG_LINES);
+	state.headset_mic_option = settings.headset_mic;
+	state.graph.Visibility(VisibleIf(state.detail != OVERLAY_FRAME_RATE));
+	state.statistics.Visibility(VisibleIf(state.detail == OVERLAY_FULL));
+	state.compact.Visibility(VisibleIf(state.detail == OVERLAY_COMPACT));
+	state.stats_panel.Width(state.detail == OVERLAY_FRAME_RATE ? std::numeric_limits<double>::quiet_NaN() : STATS_WIDTH);
+	state.controllers_panel.Visibility(VisibleIf(state.controllers_shown));
+	state.log_panel.Visibility(VisibleIf(state.log_shown));
+	state.SetScale(OverlaySizes[std::min<size_t>(settings.overlay_size, OverlaySizes.size() - 1)]);
+	if (Shown()) {
+		state.Update();
+	}
+}
+
 void AddOverlaySettings(xaml::Controls::Panel const& overlay, xaml::Controls::Panel const& on_screen, xaml::Controls::StackPanel const& explanation,
                         std::shared_ptr<AppSettings> settings, std::function<void()> changed) {
+	AddChoice(
+		    SetOverlayShown(index != 0);
+		    if (index != 0) {
+			    settings->overlay_detail = static_cast<uint32_t>(index - 1);
+		    }
+		    changed();
+	    },
 	    {L"Each step shows more, from just the frame rate up to details for finding performance problems.",
 	     L"During a game, hold both triggers and press [View] + [Menu] to show or hide it."});
 	AddChoice(overlay, explanation, L"Overlay size", {L"Small", L"Medium", L"Large"}, std::min<uint32_t>(settings->overlay_size, 2),
@@ -768,6 +894,9 @@ void AddOverlaySettings(xaml::Controls::Panel const& overlay, xaml::Controls::Pa
 			changed();
 		});
 	}
+	AddSwitch(
 	    on_screen, explanation, L"Compile notice", settings->compile_notice,
 	    {L"Shows a notice while a game waits for its graphics to be prepared, so you know it hasn't frozen."});
+}
+
 } // namespace Kyty::Uwp
