@@ -80,6 +80,7 @@ To install next to another build of the app, give this one other names: `$env:KY
 - **Files** go through the `*FromApp` functions (`common/platform/sysWindowsFileIO.cpp`), on a thread with a large stack, because the file broker needs more stack than a guest thread has; a `.zar` archive is opened with them as well (`SysFileOpenCStreamR`, `ZArchiveReader::OpenFromStream`).
 - **pthreads** run on winpthread. Upstream's DLL imports `msvcrt.dll`, which UWP apps do not have; the UCRT build of the same library (mingw-w64's, from MSYS2's ucrt64 package) is packaged instead (`$env:KYTY_WINPTHREAD_DLL`).
 - **Imports** of the package's binaries are checked against `WindowsApp.lib` by `uwp.ps1 build`.
+- **CPU.** The app and the libraries built with it target the Series X's CPU: `x86-64-v3` (AVX2, FMA, BMI), tuned for Zen 2, with ThinLTO in release builds. On a PC the app therefore needs a CPU with AVX2: Intel from 2013 (Haswell) and AMD from 2015 (Excavator) on, but not Intel's Pentium and Celeron chips from before 2020. The desktop build keeps the plain x86-64 target.
 
 ## Xbox
 
