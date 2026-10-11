@@ -79,6 +79,19 @@ struct SettingsState {
 
 void ListFolders(const std::shared_ptr<SettingsState>& state);
 
+	if (path.empty()) {
+		return;
+	}
+}
+
+	winrt::Windows::Storage::Pickers::FolderPicker picker;
+	picker.FileTypeFilter().Append(L"*");
+	const auto folder = co_await picker.PickSingleFolderAsync();
+	if (folder == nullptr || folder.Path().empty()) {
+		co_return;
+	}
+}
+
 	auto& folders = state->settings.game_folders;
 	if (std::find(folders.begin(), folders.end(), path) == folders.end()) {
 		folders.push_back(path);
@@ -175,6 +188,11 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	}
 	ListFolders(state);
 
+	state->user_data_path   = page.FindName(L"UserDataPath").as<xaml::Controls::TextBlock>();
+	state->user_data_status = page.FindName(L"UserDataStatus").as<xaml::Controls::TextBlock>();
+	ShowUserData(state);
+		SaveSettings(state->settings);
+		ShowUserData(state);
 
 	// Back: B, Escape or the window's back button (shown while the page is open).
 		if (!state->left) {

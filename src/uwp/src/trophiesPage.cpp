@@ -132,6 +132,7 @@ winrt::Windows::UI::Color GradeColor(int grade) {
 
 std::vector<GameTrophies> LoadAllTrophies(int language) {
 	std::vector<GameTrophies> games;
+	const auto                user_data = UserDataFolder(LoadSettings());
 	for (auto& game: LoadGameLibrary()) {
 		}
 	}

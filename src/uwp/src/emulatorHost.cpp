@@ -117,8 +117,18 @@ void EmulatorHost::Start(winrt::Windows::UI::Xaml::Controls::SwapChainPanel cons
 	}
 	m_log_generation++;
 
+	auto user_data = UserDataFolder(settings);
+	if (!settings.user_data_path.empty()) {
+			user_data = local_state;
+		} else {
+			Log("user data: %ls\n", user_data.c_str());
+		}
+	}
+
+	// The game's patches, as with the desktop launcher's _Patches folder: <user data>\_Patches\<title ID>.json.
 	std::filesystem::path game_patch;
 	if (const auto title_id = ReadGame(game_dir).title_id; !title_id.empty()) {
+		const auto patch = user_data / L"_Patches" / (winrt::to_hstring(title_id) + L".json").c_str();
 		if (IsFile(patch)) {
 			game_patch = patch;
 			Log("patches: %ls\n", patch.c_str());
@@ -148,6 +158,7 @@ void EmulatorHost::Start(winrt::Windows::UI::Xaml::Controls::SwapChainPanel cons
 		config.printf_direction          = settings.game_output ? Config::LogDirection::Console : Config::LogDirection::Silent;
 		// The fonts that stand in for the console's system fonts come with the package (uwp.cmake).
 		config.font_folder = std::filesystem::path(std::wstring(winrt::Windows::ApplicationModel::Package::Current().InstalledLocation().Path())) / L"fonts";
+		config.user_data_folder = user_data;
 		// The guest uses instructions only AMD CPUs have: on another CPU the emulator patches them (its --amd-cpu option).
 		config.amd_cpu_enabled = !IsAmdCpu();
 		// Guest memory is committed on first touch, so a fault can come inside any guest function, and its exception frame must not land on the
