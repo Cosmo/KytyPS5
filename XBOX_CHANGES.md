@@ -135,3 +135,4 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | Change | What | Upstream files touched | Checked |
 | --- | --- | --- | --- |
 | UWP app: the controller's headset | What a game plays on the DualSense's speaker plays on the Xbox controller's headset, and the headset's microphone is the DualSense's | `libs/audio.cpp` | Series X: the headset's speaker and microphone work in a game |
+| ATRAC9: room after the input of split jobs | Split decode jobs copy their input with 16 bytes to spare, as LibAtrac9 reads up to 3 bytes past it | `libs/ajm.cpp` | Series X: the crash is gone |
