@@ -6,6 +6,7 @@
 #include "gameLibrary.h"
 #include "gameSource.h"
 #include "input.h"
+#include "keyboard.h"
 #include "launcher.h"
 #include "log.h"
 #include "graphics/host_gpu/d3d12/presentationStubs.h"
@@ -532,6 +533,9 @@ void SetUpGameMenu(xaml::Controls::Grid const& page, GameEntry const& game, winr
 		}
 	};
 	const auto is_open = [menu] { return menu.Visibility() == xaml::Visibility::Visible; };
+
+	// A game asking for text: the box for it goes over the game and the overlay, under the menu; the game's input is paused while it shows.
+	page.Children().IndexOf(menu, menu_index);
 
 	// A trophy notification selected during the game: the trophy's details over it, the game's input paused while they show (and after them
 	// while the menu is open).
