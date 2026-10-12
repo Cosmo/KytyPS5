@@ -150,3 +150,4 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | UWP app: right stick tips the motion sensors back or forward | With View held, the right stick tips the emulated DualSense back or forward, as Settings › Controller › Motion sensors says | none | No test recorded |
 | UWP app: trophy notifications | A trophy a game unlocks shows as a system notification in the console language; selecting it opens the trophy | none | Series X: notifications show |
 | UWP app: trophies in the game menu | Game menu › Trophies shows the running game's trophies, also for `.zar` games; Settings › Developer › Reset all trophies | none | Series X: works |
+| UWP app: the game's start screen | While a game starts, its own start screen shows, until the game says it is ready | none | Series X: works |
