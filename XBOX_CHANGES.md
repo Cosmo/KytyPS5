@@ -152,3 +152,4 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | UWP app: trophies in the game menu | Game menu › Trophies shows the running game's trophies, also for `.zar` games; Settings › Developer › Reset all trophies | none | Series X: works |
 | UWP app: the game's start screen | While a game starts, its own start screen shows, until the game says it is ready | none | Series X: works |
 | UWP app: text input | When a game asks for text, the Xbox's on-screen keyboard opens over it | none | Series X: works in a game's name entry |
+| UWP app: the game's music in the library | A game's `snd0.at9` plays when its cover has the focus; Settings › System › Home screen music turns it off | none | Series X: works |

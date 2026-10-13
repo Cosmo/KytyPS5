@@ -243,6 +243,13 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	    },
 	    {L"Lets games that support PS5 3D audio place sounds around you.",
 	     L"With Headphones as the audio output it uses headphone surround (HRTF)."});
+	AddSwitch(
+	    panel(L"System"), explanation, L"Home screen music", settings.home_screen_music,
+	    [state, save](bool on) {
+		    state->settings.home_screen_music = on;
+		    save();
+	    },
+	    {L"Plays a game's music in the library while its cover has the focus, in games that have it."});
 
 	{
 		                                                          {1500, L"Up to 1500 MB in RAM"},  {2000, L"Up to 2000 MB in RAM"},
@@ -345,6 +352,7 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		                                      : L"Reset the trophies of " + std::to_wstring(games) + (games == 1 ? L" game" : L" games"));
 	});
 
+	    {L"The console's own settings: the user's name, the language, the intro logos and the home screen music."},
 	// Back: B, Escape or the window's back button (shown while the page is open).
 		if (!state->left) {
 			state->left = true;

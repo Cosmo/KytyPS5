@@ -63,6 +63,7 @@ AppSettings LoadSettings() {
 	read("console_language", settings.console_language);
 	read("audio_output", settings.audio_output);
 	read("audio_3d", settings.audio_3d);
+	read("home_screen_music", settings.home_screen_music);
 	read("emulate_psn", settings.emulate_psn);
 	read("lod_stats", settings.lod_stats);
 	read("pro_mode", settings.pro_mode);
@@ -140,6 +141,7 @@ void SaveSettings(const AppSettings& settings) {
 	json["console_language"] = settings.console_language;
 	json["audio_output"]     = settings.audio_output;
 	json["audio_3d"]         = settings.audio_3d;
+	json["home_screen_music"] = settings.home_screen_music;
 	json["emulate_psn"]            = settings.emulate_psn;
 	json["lod_stats"]              = settings.lod_stats;
 	json["pro_mode"]               = settings.pro_mode;
