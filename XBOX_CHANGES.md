@@ -74,3 +74,4 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | D3D12: 96-bit textures | A 96-bit texture removed the device; they are 128-bit textures now, widened on upload and narrowed on read-back | none | No test recorded |
 | D3D12: color reinterpreted as multisampled depth | A color image used as multisampled depth is converted with upstream's draw and shaders, where the game stopped before | none | No test recorded |
 | D3D12: clears of shared-exponent images | E5B9G9R9 images are cleared by a copy from a buffer holding the packed color, as D3D12 can neither render to nor write them | none | No test recorded |
+| D3D12: views it has no descriptor for | 2D views of a 3D image's slices and views that start at a later layer read a copy of their own, made again when the image changed | `renderer/image/image.h` | No test recorded |
