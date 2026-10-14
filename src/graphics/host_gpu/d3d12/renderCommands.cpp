@@ -270,6 +270,7 @@ void SetDynamicState(const CommandBuffer& buffer, ID3D12GraphicsCommandList* lis
 		std::copy_n(blend_constants, 4, state.blend.begin());
 	}
 	if (depth.stencil_test_enable) {
+		// (A draw whose faces have different references is drawn once per face: ExecutePreparedDraw.)
 		const UINT reference = depth.stencil_front.reference;
 		if (!state.stencil_set || state.stencil_ref != reference) {
 			list->OMSetStencilRef(reference);
@@ -804,6 +805,28 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 	const auto strip_cut = !primitive_restart_enable ? D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED
 	                       : index16 ? D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_0xFFFF
 	                                 : D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_0xFFFFFFFF;
+	// D3D12 below OPTIONS14 has one stencil reference and one pair of stencil masks for both faces: a triangle draw whose faces
+	// differ in them is drawn once per face, each time with that face's values (a draw that culls its front faces, only with the
+	// back faces' values).
+	const auto& stencil  = m_targets.depth;
+	const bool  per_face = !mesh && IsTriangleTopology(topology) && stencil.stencil_test_enable && !mode.cull_back &&
+	                      (stencil.stencil_front.reference != stencil.stencil_back.reference ||
+	                       stencil.stencil_front.compareMask != stencil.stencil_back.compareMask ||
+	                       stencil.stencil_front.writeMask != stencil.stencil_back.writeMask);
+	const bool      only_back  = per_face && mode.cull_front;
+	RenderDepthInfo back_faces = m_targets.depth;
+	back_faces.stencil_front   = back_faces.stencil_back;
+	const auto get_pipeline    = [&](const RenderDepthInfo& depth, PipelineCache::FacePass faces) -> PipelineCache::Pipeline& {
+	};
+	auto& pipeline = get_pipeline(only_back ? back_faces : m_targets.depth,
+	                              per_face && !only_back ? PipelineCache::FacePass::Front : PipelineCache::FacePass::Guest);
+	PipelineCache::Pipeline* back_pass =
+	    per_face && !only_back ? &get_pipeline(back_faces, PipelineCache::FacePass::Back) : nullptr;
+	if (back_pass != nullptr && (back_pass->pipeline == nullptr || back_pass->root_signature != pipeline.root_signature)) {
+		static std::atomic_bool warned = false;
+		WarnOnce(warned, "the back faces of a draw with per-face stencil values could not get their own pipeline; they are not drawn");
+		back_pass = nullptr;
+	}
 	if (pipeline.pipeline == nullptr) {
 		// Could not be made (reported where it failed): this draw is skipped.
 		m_read_only_depth = {};
@@ -913,6 +936,7 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 		                                    buffer.GetRegisters().GetUserClipPlanes().data(),
 		                                    IR::PushData::UserClipPlaneDword);
 	}
+	SetDynamicState(buffer, list, only_back ? back_faces : m_targets.depth,
 	                m_targets.depth.depth_bounds_test_enable && targets.has_depth,
 	                m_context.GetPipelineCache().AlphaBlendFactor());
 
@@ -959,7 +983,19 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 		list->ExecuteIndirect(DrawSignature(pipeline, true, RecordBytes), 1, m_tess_output->Resource(), record, nullptr, 0);
 	} else {
 		list->IASetPrimitiveTopology(PrimitiveTopology(topology));
+		const auto record = [&]() {
+				list->DrawIndexedInstanced(count, draw.instance_count, 0, vertex_offset, emit.first_instance);
+			} else {
+				list->DrawInstanced(count, draw.instance_count, static_cast<uint32_t>(vertex_offset), emit.first_instance);
+			}
+		};
+		record();
+		if (back_pass != nullptr) {
+			// The back faces, with their stencil values.
+			list->SetPipelineState(back_pass->pipeline);
+			list->OMSetStencilRef(back_faces.stencil_front.reference);
 			buffer.GetDrawState().stencil_ref = back_faces.stencil_front.reference;
+			record();
 		}
 	}
 	trace.End(list, slot);

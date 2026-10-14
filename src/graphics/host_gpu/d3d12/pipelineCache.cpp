@@ -168,6 +168,7 @@ D3D12_DEPTH_STENCIL_DESC1 DepthStencilDesc(const RenderDepthInfo&        depth,
 	if (rendering.stencil_format != vk::Format::eUndefined && depth.stencil_test_enable) {
 		const auto& front = depth.stencil_front;
 		const auto& back  = depth.stencil_back;
+		// One pair of masks for both faces: a draw whose faces differ in them is drawn once per face (RenderExecutor).
 		desc.StencilEnable    = TRUE;
 		desc.StencilReadMask  = static_cast<UINT8>(front.compareMask);
 		desc.StencilWriteMask = static_cast<UINT8>(front.writeMask);
@@ -1470,11 +1471,26 @@ void PipelineCache::SetOutputState(Stream& stream, const GraphicsKey& key) const
 }
 
 	KYTY_PROFILER_BLOCK("PipelineCache::GetGraphicsPipeline");
+	const auto  vertex_info   = state.VertexStages();
+	const auto* ps_input_info = state.ps_active ? &state.ps_input_info : nullptr;
 	const auto& vs_input_info = vertex_info.front();
+	EXIT_IF(vs_input_info.stage.module == nullptr || (ps_input_info != nullptr && ps_input_info->stage.module == nullptr));
 
+	GraphicsPrograms        programs;
 	std::array<uint64_t, 3> vertex_ids {};
+	for (uint32_t i = 0; i < vertex_info.size(); i++) {
+		programs.vertex[i] = *vertex_info[i].stage.module;
+		vertex_ids[i]      = programs.vertex[i].id;
+	}
+	if (ps_input_info != nullptr) {
+		programs.pixel = *ps_input_info->stage.module;
 	}
 	GraphicsKey key;
+	                                    ps_input_info, state.topology, state.primitive_restart_enable, vertex_ids, programs.pixel.id);
+	if (faces != FacePass::Guest) {
+		key.state.static_params.cull_front = faces == FacePass::Back;
+		key.state.static_params.cull_back  = faces == FacePass::Front;
+	}
 
 	const auto& ctx         = command.GetRegisters();
 	const auto& mode        = ctx.GetModeControl();

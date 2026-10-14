@@ -157,6 +157,11 @@ public:
 	// vertex stage that reads what it wrote.
 	Pipeline&     GetMeshComputePipeline(const ShaderVertexInputInfo& vertex_info,
 	                                     const CompiledProgram&       program);
+	// The faces a pipeline draws: as the guest culls them, or only the front or back faces (a draw whose faces have different
+	// stencil references or masks is drawn once per face).
+	enum class FacePass : uint8_t { Guest, Front, Back };
+	// The draw state's pipeline with the depth state `depth` (the state's own, or its back faces' values); `strip_cut` is the
+	// index that restarts strips (a D3D12_INDEX_BUFFER_STRIP_CUT_VALUE).
 	// A tessellated draw (ShaderRecompiler::IR::TessEmulation): the capture draw's pipeline (the LS as its vertex stage, points, no
 	// targets) and the hull pass's (the HS as a compute shader). Its domain draw's is GetGraphicsPipeline's, the TES its vertex stage.
 	Pipeline& GetTessCapturePipeline(CommandBuffer& command, const DrawRenderState& state);

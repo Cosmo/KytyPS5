@@ -102,3 +102,9 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | D3D12: geometry shaders as compute shaders | A game's geometry shader runs as a compute shader where the device has no mesh shaders, also for points and lines, compiled without the code motion big shaders get | `spirv/spirvEmitterMesh.cpp`, `shader/shader.h` | Series X: sprites whole; another game past its driver crash |
 | D3D12: tessellation through compute passes | The Series X's tessellator emits no points, so a tessellated draw runs as compute passes with the D3D11 reference tessellator; Settings › Testing › Tessellation is upstream's switch, off by default | root (1), `renderer/` (1), `shader/` (1), `spirv/` (5) | Series X: played with the switch on |
 | D3D12: object and primitive IDs from mesh programs | The object ID moves to upstream's last push dword; mesh programs run as compute shaders write each primitive's ID for the pixel stage | `spirv/spirvEmitterInternal.h`, `spirv/spirvEmitterMesh.cpp`, `spirv/spirvEmitterProgram.cpp`, `shader/shader.*` | No test recorded |
+
+## D3D12: drawing
+
+| Change | What | Upstream files touched | Checked |
+| --- | --- | --- | --- |
+| D3D12: stencil values per face | Triangle draws whose faces differ in stencil reference or masks are drawn once per face, as the Xbox has one set for both | none | No test recorded |
