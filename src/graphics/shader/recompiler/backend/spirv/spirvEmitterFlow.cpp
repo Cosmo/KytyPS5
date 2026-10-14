@@ -6,6 +6,7 @@
 #include <atomic>
 #include <bit>
 #include <optional>
+#include <set>
 
 namespace Libs::Graphics::ShaderRecompiler::Spirv::Emitter {
 namespace {
@@ -782,11 +783,41 @@ uint32_t EmitUndefU1(EmitterState& state, const IR::Inst& inst) {
 	return result;
 }
 
+// The lanes a DPP move reads (EmitDppTargetLane), for the shuffle: always in the lane's own row of 16; quad_perm, row_xmask 0 to 3 and
+// a DPP8 selection that keeps each half of 8 in itself, the same in both, within quads; row_share N one lane per row.
+static ShuffleLanes DppShuffleLanes(const IR::DppMoveFlags& flags) {
+	ShuffleLanes lanes {.same_half = true};
+	const auto   control = flags.control;
+	if (flags.dpp8) {
+		lanes.in_quad = true;
+		for (uint32_t i = 0; i < 4; i++) {
+			const auto low  = (control >> (3u * i)) & 7u;
+			const auto high = (control >> (3u * (i + 4u))) & 7u;
+			lanes.in_quad   = lanes.in_quad && low < 4u && high == low + 4u;
+			lanes.quad[i]   = static_cast<uint8_t>(low & 3u);
+		}
+	} else if (control <= 0xffu) {
+		lanes.in_quad = true;
+		for (uint32_t i = 0; i < 4; i++) {
+			lanes.quad[i] = static_cast<uint8_t>((control >> (2u * i)) & 3u);
+		}
+	} else if (control >= 0x160u && control <= 0x163u) {
+		lanes.in_quad = true;
+		for (uint32_t i = 0; i < 4; i++) {
+			lanes.quad[i] = static_cast<uint8_t>(i ^ (control & 3u));
+		}
+	} else if (control >= 0x150u && control <= 0x15fu) {
+		lanes.first = control & 0xfu;
+		lanes.step  = 16;
+	}
+	return lanes;
+}
+
 uint32_t EmitDppMoveU32(ValueEmitContext& ctx, const IR::Inst& inst) {
 	auto&      state    = ctx.state;
 	const auto flags    = inst.Flags<IR::DppMoveFlags>();
 	const auto target   = EmitDppTargetLane(state, flags);
-	const auto shuffled = ctx.Shuffle(inst, 0, target.lane);
+	const auto shuffled = ctx.Shuffle(inst, 0, target.lane, DppShuffleLanes(flags));
 	if (flags.fetch_inactive) {
 		return shuffled;
 	}
@@ -828,6 +859,33 @@ uint32_t EmitConditionRef(ValueEmitContext& ctx, const IR::Inst& inst) {
 
 uint32_t EmitBallot(ValueEmitContext& ctx, IR::Value predicate) {
 	return ctx.Ballot(predicate);
+// Is the predicate true for every lane that can run the instruction that uses it? An immediate true, a phi whose inputs all are (a cycle is
+// decided by the other inputs), or an AND of two of those. This is the proof the shader compiler makes of its own (the ballot of a constant true is
+// the mask of the active lanes).
+static bool PredicateIsAlwaysTrue(const IR::Value& value, std::set<const IR::Inst*>& visiting) {
+	const auto v = value.Resolve();
+	if (v.IsImmediate()) {
+		return v.GetType() == IR::Type::U1 && v.U1();
+	}
+	const auto* instruction = v.TryInstruction();
+	if (instruction == nullptr) {
+		return false;
+	}
+	if (v.IsPhi()) {
+		if (!visiting.insert(instruction).second) {
+			return true;
+		}
+		for (size_t i = 0; i < instruction->NumArgs(); i++) {
+			if (!PredicateIsAlwaysTrue(instruction->Arg(i), visiting)) {
+				return false;
+			}
+		}
+		return true;
+	}
+	if (instruction->GetOpcode() == IR::ValueOpcode::LogicalAnd) {
+		return PredicateIsAlwaysTrue(instruction->Arg(0), visiting) && PredicateIsAlwaysTrue(instruction->Arg(1), visiting);
+	}
+	return false;
 }
 
 uint32_t EmitLiveMask(EmitterState& state) {
@@ -838,13 +896,47 @@ uint32_t EmitLiveMask(EmitterState& state) {
 }
 
 uint32_t EmitReadFirstLane(ValueEmitContext& ctx, const IR::Inst& inst) {
-	const auto ballot = ctx.Ballot(inst.Arg(1));
-	const auto lane   = ctx.FirstLane(ballot);
-	return ctx.Shuffle(inst, 0, lane);
+	if (!GetHostShaderFeatures().wave_ops_without_helper_lanes) {
+		const auto ballot = ctx.Ballot(inst.Arg(1));
+		const auto lane   = ctx.FirstLane(ballot);
+		return ctx.Shuffle(inst, 0, lane, {.uniform = true});
+	}
+	// Every lane that runs is active (exec is true): the value of the first active lane is what the instruction gives, and the languages have an
+	// instruction for exactly that (WaveReadLaneFirst in DXIL). The ballot, the find first bit and the shuffle of the general case, in the
+	// waterfall loops of a pixel shader, hung the Xbox's GPU.
+	std::set<const IR::Inst*> visiting;
+	const bool native = ctx.other_half == nullptr && PredicateIsAlwaysTrue(inst.Arg(1).Resolve(), visiting);
+	if (native) {
+		const auto result = ctx.state.builder.AllocateId();
+		ctx.state.builder.AddFunction(spv::OpGroupNonUniformBroadcastFirst, TypeId(ctx.state, inst.Arg(0).GetType()), result,
+		                              ConstantU32(ctx.state, spv::ScopeSubgroup), ctx.Arg(inst, 0));
+		return result;
+	}
+	auto&      state    = ctx.state;
+	const auto ballot   = ctx.Ballot(inst.Arg(1));
+	const auto lane     = ctx.FirstLane(ballot);
+	const auto shuffled = ctx.Shuffle(inst, 0, lane, {.uniform = true}); // (the first lane of the ballot: the same in every lane)
+	// A lane the ballot does not count (a helper lane: a pixel shader's wave operations leave out the lanes that only exist to complete quads of
+	// pixels, unless the shader has the attribute of shader model 6.7) sees no lane at all once every other lane left the loop: the first lane of
+	// an empty ballot is no lane, the shuffle gives it nothing it could compare with, and a waterfall loop that waits for its value to be served
+	// never ends. It takes its own value then, which counts as served. (A hang of the GPU: the Xbox's shader model 6.4 build of such pixel shaders,
+	// which the same shader at shader model 6.8, with the attribute, does not have.)
+	const auto word0 = state.builder.AllocateId();
+	const auto word1 = state.builder.AllocateId();
+	const auto words = state.builder.AllocateId();
+	const auto empty = state.builder.AllocateId();
+	state.builder.AddFunction(spv::OpCompositeExtract, TypeU32(state), word0, ballot, 0);
+	state.builder.AddFunction(spv::OpCompositeExtract, TypeU32(state), word1, ballot, 1);
+	state.builder.AddFunction(spv::OpBitwiseOr, TypeU32(state), words, word0, word1);
+	state.builder.AddFunction(spv::OpIEqual, TypeBool(state), empty, words, ConstantU32(state, 0));
+	const auto result = state.builder.AllocateId();
+	state.builder.AddFunction(spv::OpSelect, TypeId(state, inst.Arg(0).GetType()), result, empty, ctx.Arg(inst, 0), shuffled);
+	return result;
 }
 
 uint32_t EmitReadLane(ValueEmitContext& ctx, const IR::Inst& inst) {
-	return ctx.Shuffle(inst, 0, ctx.Arg(inst, 1));
+	// The lane number is a scalar register or a constant: the same in every lane.
+	return ctx.Shuffle(inst, 0, ctx.Arg(inst, 1), {.uniform = true});
 }
 
 uint32_t EmitSubgroupReduceU32(ValueEmitContext& ctx, const IR::Inst& inst) {
@@ -916,12 +1008,15 @@ uint32_t EmitPermlane16U32(ValueEmitContext& ctx, const IR::Inst& inst) {
 	state.builder.AddFunction(spv::OpBitwiseAnd, TypeU32(state), index, shifted,
 	                          ConstantU32(state, 15));
 	state.builder.AddFunction(spv::OpBitwiseOr, TypeU32(state), target, row_value, index);
-	const auto shuffled = ctx.Shuffle(inst, 0, target);
+	const auto shuffled = ctx.Shuffle(inst, 0, target, {.same_half = true});
 	if (flags.fetch_inactive) {
 		return shuffled;
 	}
-	return Select(state, TypeU32(state), EmitSourceLaneActive(ctx, ctx.Arg(inst, 3), target),
-	              shuffled, ctx.Arg(inst, 4));
+	// With the shuffle loops, whether the source lane runs with exec set is a bit of the ballot of exec (of the same 32-lane half).
+	const auto source_exec = GetHostShaderFeatures().lane_shuffle_loop
+	                             ? EmitBallotLaneActiveBool(state, ctx.Ballot(inst.Arg(3)), target)
+	                             : EmitSourceLaneActive(ctx, ctx.Arg(inst, 3), target);
+	return Select(state, TypeU32(state), source_exec, shuffled, ctx.Arg(inst, 4));
 }
 
 uint32_t EmitGetAttribute(ValueEmitContext& ctx, const IR::Inst& inst) {

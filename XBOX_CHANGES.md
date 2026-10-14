@@ -41,3 +41,9 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | Network: sceHttpWaitRequest waits | sceHttpWaitRequest sleeps for its timeout (100 ms without one) instead of returning at once, so a game polling it no longer takes a whole core | `libs/network.cpp` | PC: the worker left the busy threads |
 | UWP app: User Data Path | Saves, patches and trophies can live in a folder of the user's choice, such as a USB drive (`Config::user_data_folder`); LocalState when it cannot be written | `common/emulatorConfig.*`, `common/file.cpp`, `common/trophies.cpp`, `libs/libSaveData.cpp`, `libs/libTrophy.cpp`, `loader/gamePatch.cpp` | PC and Series X: saves and patches in the chosen folder work, also on a USB drive |
 | UWP app: `.zar` games load faster | Archives are read through a 64 KB stream buffer with Windows' read-ahead, one read per block instead of 16 | `common/platform/sysWindowsFileIO.cpp` | Series X: a loading screen 50 to 100 s instead of about 190 s |
+
+## Shader translator
+
+| Change | What | Upstream files touched | Checked |
+| --- | --- | --- | --- |
+| Shader fixes for the Series X | Read first lane and lane shuffles work at shader model 6.4 (an empty ballot gives the lane its own value; shuffles loop over the source lanes, only as far as needed), and DXIL atomics are kept by the driver | `spirv/spirvEmitterFlow.cpp`, `spirv/spirvEmitterHelpers.cpp`, `spirv/spirvEmitterInternal.h`, `spirv/spirvEmitterMemory.cpp`, `spirv/spirvEmitterModule.cpp`, `spirv/spirvEmitterProgram.cpp` | Series X: no more GPU hang |
