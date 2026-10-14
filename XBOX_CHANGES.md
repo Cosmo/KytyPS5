@@ -72,3 +72,4 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | --- | --- | --- | --- |
 | D3D12: BC texture arrays on the Series X | The Series X's copies misplace small layers of BC texture arrays (shiny surfaces looked like mirrors); where a check at device creation finds this, the CPU writes those arrays' levels | `renderer/image/image.h` | Series X: shiny surfaces are matte again, as on the PC |
 | D3D12: 96-bit textures | A 96-bit texture removed the device; they are 128-bit textures now, widened on upload and narrowed on read-back | none | No test recorded |
+| D3D12: color reinterpreted as multisampled depth | A color image used as multisampled depth is converted with upstream's draw and shaders, where the game stopped before | none | No test recorded |
