@@ -216,8 +216,35 @@ void SetViewports(const CommandBuffer& buffer, ID3D12GraphicsCommandList* list,
 }
 
 void SetDynamicState(const CommandBuffer& buffer, ID3D12GraphicsCommandList* list,
+                     const RenderDepthInfo& depth, bool depth_bounds, bool alpha_blend_factor) {
 	const auto&       ctx   = buffer.GetRegisters();
 	const auto&       blend = ctx.GetBlendColor();
+	float             blend_constants[] {blend.red, blend.green, blend.blue, blend.alpha};
+	if (!alpha_blend_factor) {
+		// Without blend factors for the constant's alpha on color channels, the pipelines use the constant color there
+		// (BlendFactor in pipelineCache.cpp): with the alpha in all four channels that is exact, unless the draw also blends
+		// a color channel with the constant color.
+		using F             = Prospero::BlendFactor;
+		bool constant_alpha = false;
+		bool constant_color = false;
+		for (uint32_t slot = 0; slot < 8; slot++) {
+			const auto& control = ctx.GetBlendControl(slot);
+			if (!control.enable) {
+				continue;
+			}
+			for (const auto factor: {control.color_srcblend, control.color_destblend}) {
+				const auto f = static_cast<F>(factor);
+				constant_alpha |= f == F::kConstantAlpha || f == F::kOneMinusConstantAlpha;
+				constant_color |= f == F::kConstantColor || f == F::kOneMinusConstantColor;
+			}
+		}
+		if (constant_alpha && !constant_color) {
+			blend_constants[0] = blend_constants[1] = blend_constants[2] = blend.alpha;
+		} else if (constant_alpha) {
+			static std::atomic_bool warned = false;
+			WarnOnce(warned, "a draw blends color channels with both the constant's alpha and its color; the alpha uses the color");
+		}
+	}
 	if (depth.stencil_test_enable) {
 	}
 	if (depth_bounds) {
@@ -408,6 +435,62 @@ void RenderExecutor::RecordEmulatedMeshDraw(CommandBuffer&                 buffe
 	}
 }
 
+// As upstream's Vulkan renderer (renderer/renderCommands.cpp): a rect-list draw with copy_depth_to_color copies the depth target's
+// values into its R32 float color target within the scissor, instead of drawing. The depth target's pending clear comes first.
+bool RenderExecutor::CopyDepthToColor(CommandBuffer& buffer, const DrawCallInfo& draw,
+                                      const DrawEmitInfo& emit, DrawRenderState& state) {
+	if (!buffer.GetRegisters().GetRenderControl().copy_depth_to_color) {
+		return false;
+	}
+	auto&       ucfg  = buffer.GetUserConfig();
+	const auto& hw    = buffer.GetRegisters();
+	auto&       depth = m_targets.depth;
+	auto&       color = m_targets.colors[0];
+	EXIT_NOT_IMPLEMENTED(!Prospero::IsRectList(ucfg.GetPrimType()) ||
+	                     draw.indexed || draw.index_count != 3 || draw.instance_count != 1 ||
+	                     emit.vertex_offset != 0 || emit.first_instance != 0 ||
+	                     m_targets.color_count != 1 || color.target_slot != 0 || !depth.image_id ||
+	                     color.desc.info.samples != 1 ||
+	                     depth.desc.info.extent.width != color.Extent().width ||
+	                     depth.desc.info.extent.height != color.Extent().height ||
+	                     depth.desc.view_info.layer_count != 1 ||
+	                     color.desc.view_info.layer_count != 1 ||
+	                     hw.GetBlendControl(0).enable || state.ps_input_info.ps_pixel_kill_enable ||
+	                     state.ps_input_info.ps_depth_export_enable ||
+	                     state.ps_input_info.ps_sample_mask_export_enable);
+	const auto targets = AcquireRenderTargets(buffer, &color, 1, depth, false);
+	EXIT_NOT_IMPLEMENTED(targets.unrenderable);
+	auto& cache       = m_context.GetTextureCache();
+	auto& source      = cache.GetImage(depth.image_id);
+	auto& destination = cache.GetImage(color.image_id);
+	EXIT_NOT_IMPLEMENTED((source.backing.format != vk::Format::eD32Sfloat &&
+	                      source.backing.format != vk::Format::eD32SfloatS8Uint) ||
+	                     destination.backing.format != vk::Format::eR32Sfloat);
+	if (depth.load_clear_aspects && targets.depth_clears != 0) {
+		buffer.Handle()->ClearDepthStencilView(targets.depth, targets.depth_clears, targets.depth_clear,
+		                                       targets.stencil_clear, 0, nullptr);
+	}
+	const auto rect = calc_final_scissor(hw.GetScreenViewport(), hw.GetScanModeControl(),
+	                                     vk::Extent2D {targets.width, targets.height}, 0);
+	if (rect.right > rect.left && rect.bottom > rect.top) {
+		const auto& from = depth.desc.view_info;
+		const auto& to   = color.desc.view_info;
+		destination.CopyDepthToColor(buffer, source, ImageSubresourceRange {from.base_level, 1, from.base_layer, 1},
+		                             ImageSubresourceRange {to.base_level, 1, to.base_layer, 1},
+		                             D3D12_RECT {rect.left, rect.top, rect.right, rect.bottom});
+	}
+	return true;
+}
+
+void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallInfo& draw,
+                                         DrawRenderState& state, const DrawEmitInfo& emit,
+                                         const DrawIndexBufferSource& index_source) {
+	if (CopyDepthToColor(buffer, draw, emit, state)) {
+		return;
+	}
+	// (What is drawn may become a triangle list below; the pipeline takes these from the state.)
+	auto& topology                 = state.topology;
+	auto& primitive_restart_enable = state.primitive_restart_enable;
 	const auto& vs_input_info = state.vertex_info[0];
 	}
 	// A mesh program the device cannot run as a mesh shader runs as a compute shader whose output a
@@ -566,6 +649,8 @@ void RenderExecutor::RecordEmulatedMeshDraw(CommandBuffer&                 buffe
 		                                    buffer.GetRegisters().GetUserClipPlanes().data(),
 		                                    IR::PushData::UserClipPlaneDword);
 	}
+	                m_targets.depth.depth_bounds_test_enable && targets.has_depth,
+	                m_context.GetPipelineCache().AlphaBlendFactor());
 
 	list->OMSetRenderTargets(targets.color_count, targets.colors.data(), FALSE,
 	                         targets.has_depth ? &targets.depth : nullptr);

@@ -9,6 +9,7 @@
 #include "common/profiler.h"
 #include "gpu_tiler_shaders/gpu_tiler_copy_rows_spv.h"
 #include "graphics/host_gpu/d3d12/formats.h"
+#include "graphics/host_gpu/d3d12/tiler.h"
 #include "graphics/host_gpu/gpuBackend.h"
 #include "graphics/host_gpu/renderer/image/imageView.h"
 
@@ -790,6 +791,49 @@ void Image::CopyContents(CommandBuffer& command, Image& source, uint32_t source_
 	}
 }
 
+void Image::CopyDepthToColor(CommandBuffer& command, Image& depth, const ImageSubresourceRange& depth_range,
+                             const ImageSubresourceRange& range, const D3D12_RECT& rect) {
+	EXIT_IF(rect.left < 0 || rect.top < 0 || rect.right <= rect.left || rect.bottom <= rect.top);
+	depth.Use(command, D3D12_RESOURCE_STATE_COPY_SOURCE, ImageSubresourceRange {depth_range.base_level, 1, depth_range.base_layer, 1});
+	Use(command, D3D12_RESOURCE_STATE_COPY_DEST, ImageSubresourceRange {range.base_level, 1, range.base_layer, 1});
+	auto*      from              = depth.backing.resources[depth.backing.current].resource;
+	auto*      to                = backing.resources[backing.current].resource;
+	const auto depth_subresource = depth.backing.Subresource(depth_range.base_level, depth_range.base_layer, 0);
+	const auto subresource       = backing.Subresource(range.base_level, range.base_layer, 0);
+	const auto width             = std::max(depth.backing.extent.width >> depth_range.base_level, 1u);
+	const auto height            = std::max(depth.backing.extent.height >> depth_range.base_level, 1u);
+	EXIT_IF(static_cast<uint32_t>(rect.right) > width || static_cast<uint32_t>(rect.bottom) > height);
+
+	// A depth plane can only be copied whole: all of it goes into a buffer, and the rectangle goes on from there.
+	const auto pitch   = static_cast<uint32_t>(Common::AlignUp<uint64_t>(uint64_t {width} * sizeof(float), D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
+	auto&      scratch = ScratchBuffer(m_graphics, m_scheduler, uint64_t {pitch} * height);
+	D3D12_TEXTURE_COPY_LOCATION linear {};
+	linear.pResource                          = scratch.Resource();
+	linear.Type                               = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+	linear.PlacedFootprint.Footprint.Format   = CopyFormat(m_graphics.device, from, depth_subresource);
+	linear.PlacedFootprint.Footprint.Width    = width;
+	linear.PlacedFootprint.Footprint.Height   = height;
+	linear.PlacedFootprint.Footprint.Depth    = 1;
+	linear.PlacedFootprint.Footprint.RowPitch = pitch;
+	D3D12_TEXTURE_COPY_LOCATION plane {};
+	plane.pResource        = from;
+	plane.Type             = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+	plane.SubresourceIndex = depth_subresource;
+	auto* list             = command.Handle();
+	scratch.Use(command, D3D12_RESOURCE_STATE_COPY_DEST);
+	list->CopyTextureRegion(&linear, 0, 0, 0, &plane, nullptr);
+
+	scratch.Use(command, D3D12_RESOURCE_STATE_COPY_SOURCE);
+	linear.PlacedFootprint.Footprint.Format = CopyFormat(m_graphics.device, to, subresource);
+	D3D12_TEXTURE_COPY_LOCATION target {};
+	target.pResource        = to;
+	target.Type             = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+	target.SubresourceIndex = subresource;
+	const D3D12_BOX box {static_cast<UINT>(rect.left), static_cast<UINT>(rect.top), 0, static_cast<UINT>(rect.right),
+	                     static_cast<UINT>(rect.bottom), 1};
+	list->CopyTextureRegion(&target, box.left, box.top, 0, &linear, &box);
+}
+
 void Image::CopyImage(Image& source) {
 	EXIT_IF(source.backing.samples != backing.samples);
 	std::vector<vk::ImageCopy> copies;
@@ -874,7 +918,53 @@ void Image::Resolve(Image& source, const ImageSubresourceRange& source_range,
 	}
 }
 
+void Image::CopyImageWithBuffer(Image& source, Buffer& /*buffer*/, TileManager& tiler) {
 	EXIT_IF(source.backing.samples != 1 || backing.samples != 1);
+	const auto source_transform = source.info.GetColorTransform();
+	const auto target_transform = info.GetColorTransform();
+	if (source_transform == target_transform) {
+		// Copies between format families already go through a buffer (CopyContents).
+		CopyImage(source);
+		return;
+	}
+	// As upstream's Vulkan copy: through a buffer, in which the source's color transform (the bgra16 swap, the 10-11-11 order) is
+	// undone and the target's applied. (A D3D12 dispatch cannot read and write one buffer: each transform writes a new one.)
+	const auto     bytes = source.info.bytes_per_block;
+	const uint32_t block = source.info.IsBlock() ? 4u : 1u;
+	EXIT_IF(source.info.IsDepth() || info.IsDepth() || bytes == 0 || bytes != info.bytes_per_block ||
+	        block != (info.IsBlock() ? 4u : 1u));
+	const bool     source_volume = source.backing.image_type == vk::ImageType::e3D;
+	const bool     target_volume = backing.image_type == vk::ImageType::e3D;
+	const uint32_t levels        = std::min(source.backing.mip_levels, backing.mip_levels);
+	for (uint32_t level = 0; level < levels; level++) {
+		const auto width  = std::max(source.backing.extent.width >> level, 1u);
+		const auto height = std::max(source.backing.extent.height >> level, 1u);
+		const auto slices = std::min(source_volume ? std::max(source.backing.extent.depth >> level, 1u) : source.backing.layers,
+		                             target_volume ? std::max(backing.extent.depth >> level, 1u) : backing.layers);
+		const auto size   = static_cast<uint64_t>(DivCeil(width, block)) * bytes * DivCeil(height, block);
+		EXIT_IF(slices == 0 || size == 0);
+		for (uint32_t slice = 0; slice < slices; slice++) {
+			vk::BufferImageCopy from {};
+			from.imageSubresource = {vk::ImageAspectFlagBits::eColor, level, source_volume ? 0u : slice, 1};
+			from.imageOffset      = {0, 0, source_volume ? static_cast<int32_t>(slice) : 0};
+			from.imageExtent      = {width, height, 1};
+			auto to               = from;
+			to.imageSubresource   = {vk::ImageAspectFlagBits::eColor, level, target_volume ? 0u : slice, 1};
+			to.imageOffset        = {0, 0, target_volume ? static_cast<int32_t>(slice) : 0};
+			auto data             = tiler.GetScratchBuffer(size);
+			from.bufferOffset     = data.offset;
+			source.Download({&from, 1}, data.buffer, data.offset, size);
+			data.size = size;
+			if (source_transform != ColorTransform::None) {
+				data = tiler.TransformColor(data, source_transform, false);
+			}
+			if (target_transform != ColorTransform::None) {
+				data = tiler.TransformColor(data, target_transform, true);
+			}
+			to.bufferOffset = data.offset;
+			Upload({&to, 1}, data.buffer, data.offset, size);
+		}
+	}
 }
 
 void Image::CopyMip(Image& source, uint32_t mip, uint32_t layer) {

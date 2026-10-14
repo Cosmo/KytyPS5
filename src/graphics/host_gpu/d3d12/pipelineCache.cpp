@@ -203,6 +203,8 @@ D3D12_BLEND BlendFactor(uint32_t factor, bool alpha, bool alpha_blend_factor) {
 			if (alpha || !alpha_blend_factor) {
 				if (!alpha) {
 					static std::atomic_bool warned = false;
+					WarnOnce(warned, "constant alpha blend factors of color channels use the constant color, "
+					                 "set to the constant's alpha where the draw needs no constant color");
 				}
 				return inverse ? D3D12_BLEND_INV_BLEND_FACTOR : D3D12_BLEND_BLEND_FACTOR;
 			}
@@ -505,6 +507,7 @@ std::size_t PipelineCache::GraphicsKeyHash::operator()(const GraphicsKey& key) c
 	}
 	features.lane_shuffle_loop   = !m_compiler.SupportsDivergentLaneIndex(); // (below shader model 6.7 a lane shuffle needs the same lane number in every lane)
 	features.wave_ops_without_helper_lanes = !m_compiler.SupportsHelperLanesInWaveOps();
+	features.sample_offset_by_coordinates = true; // texel offsets the shader computes (Vulkan's maintenance8 is not available here)
 	ShaderRecompiler::SetHostShaderFeatures(features);
 #if defined(KYTY_PLATFORM_UWP)
 	// Constant-alpha blend factors fail at pipeline creation on the Xbox (E_INVALIDARG, guard G4): the constant color factors stand in.

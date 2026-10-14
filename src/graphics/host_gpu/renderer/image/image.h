@@ -102,6 +102,10 @@ public:
 	// A read-only view lets the image be sampled while it is the depth target.
 	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE DepthStencilView(ImageViewHandle view,
 	                                                           bool            read_only = false);
+	// The depth values of `depth` (D32, at `depth_range`'s first level and layer) into this R32 float image (at `range`'s first level
+	// and layer), within `rect`: the copy of a draw with copy_depth_to_color.
+	void CopyDepthToColor(CommandBuffer& command, Image& depth, const ImageSubresourceRange& depth_range,
+	                      const ImageSubresourceRange& range, const D3D12_RECT& rect);
 #else
 	using Barriers = std::vector<vk::ImageMemoryBarrier2>;
 	[[nodiscard]] Barriers GetBarriers(vk::ImageLayout                      destination_layout,
