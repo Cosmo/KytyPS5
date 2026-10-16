@@ -461,6 +461,9 @@ void MoveCoordinatesByOffset(ValueEmitContext& ctx, const IR::Inst& inst, const 
 	state.builder.AddFunction(spv::OpCompositeConstruct, TypeF32Vector(state, coordinates), coord, moved, layer);
 }
 
+	const auto at     = StorageCoordinates(state, image, coord);
+	state.builder.AddFunction(spv::OpImageRead, TypeU32Vector(state, 4), texel, texels, at);
+	state.builder.AddFunction(spv::OpImageWrite, texels, at, written);
 uint32_t HorizontalOffsets(EmitterState& state) {
 	const auto count      = ConstantU32(state, 4);
 	const auto array_type = state.builder.Type(spv::OpTypeArray, TypeI32Vector(state, 2), count);
@@ -1061,7 +1064,7 @@ void EmitImage(ValueEmitContext& ctx, const IR::Inst& inst) {
 				selected.resource = resource;
 				const auto mip_lod = candidate.mip_mode == IR::ImageMipMode::Dynamic
 				    ? LodU32(ctx, mem, *address, mem.image_dimension) : 0u;
-				const auto coord = CoordU32(ctx, mem, *address, candidate.dimension);
+				const auto coord = StorageCoordinates(state, candidate, CoordU32(ctx, mem, *address, candidate.dimension));
 				const auto& dimension_info = ImageDimensionInfoFor(candidate.dimension);
 				const auto sample = dimension_info.multisampled != 0u
 				    ? AddressU32(ctx, mem, *address, dimension_info.coordinate_components) : 0u;
@@ -1251,7 +1254,7 @@ void EmitImage(ValueEmitContext& ctx, const IR::Inst& inst) {
 			                                  image.atomic64 ? TypeU64(state) : TypeU32(state));
 			           state.builder.AddFunction(spv::OpImageTexelPointer, pointer_type, pointer,
 			                                     ImageDescriptorPointer(state, mem.resource),
-			                                     CoordU32(ctx, mem, *address, dimension),
+			                                     StorageCoordinates(state, image, CoordU32(ctx, mem, *address, dimension)),
 			                                     ConstantU32(state, 0));
 			           if (op == IR::ValueOpcode::ImageAtomicFMin32 ||
 			               op == IR::ValueOpcode::ImageAtomicFMax32) {

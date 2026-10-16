@@ -93,11 +93,13 @@ void WriteNullImageView(ID3D12Device* device, const IR::ImageResource& resource,
 	if (storage) {
 		D3D12_UNORDERED_ACCESS_VIEW_DESC desc {};
 		desc.Format = format;
+		// (Shaders declare 1D and 2D storage images as arrays: HostShaderFeatures::storage_images_as_arrays.)
 		switch (resource.dimension) {
 			case Dimension::Dim3D:
 				desc.ViewDimension   = D3D12_UAV_DIMENSION_TEXTURE3D;
 				desc.Texture3D.WSize = 1;
 				break;
+			default:
 				desc.ViewDimension            = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
 				desc.Texture2DArray.ArraySize = 1;
 				break;
