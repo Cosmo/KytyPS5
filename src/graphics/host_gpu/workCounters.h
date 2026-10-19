@@ -6,6 +6,8 @@
 
 namespace Libs::Graphics {
 
+// What the UWP app's overlay shows of the renderer's work: totals since the start, written by the renderer and read by the app (the draws made are
+// upstream's counter, common/debugCounters.h).
 struct WorkCounters {
 	// Draws that would draw something but are not supported here, and the reason of the last one.
 	std::atomic<uint64_t>    skipped_draws {0};

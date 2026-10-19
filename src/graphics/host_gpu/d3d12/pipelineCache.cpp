@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <bit>
 #include <cinttypes>
 #include <cmath>
@@ -46,6 +47,26 @@ namespace Libs::Graphics {
 namespace IR = ShaderRecompiler::IR;
 
 namespace {
+
+// Adds its lifetime to one of upstream's time counters (common/debugCounters.h) without counting another shader or pipeline: the steps D3D12
+class CompileStepTimer {
+public:
+	explicit CompileStepTimer(Common::DebugCounters::Counter duration)
+	    : m_duration(duration), m_start(Common::DebugCounters::Enabled() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point {}) {}
+	~CompileStepTimer() {
+		if (m_start != std::chrono::steady_clock::time_point {}) {
+			Common::DebugCounters::Add(m_duration, static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+			                                                                std::chrono::steady_clock::now() - m_start)
+			                                                                .count()));
+		}
+	}
+	CompileStepTimer(const CompileStepTimer&)            = delete;
+	CompileStepTimer& operator=(const CompileStepTimer&) = delete;
+
+private:
+	Common::DebugCounters::Counter        m_duration;
+	std::chrono::steady_clock::time_point m_start;
+};
 
 // As in the Vulkan build, AMD GPUs run the guest's float min/max as their own instructions: vendor 0x1002, and the Xbox, whose adapter reports
 // Microsoft's vendor (0x1414) for its AMD GPU (software adapters are not used). Here the shaders also pass through DXIL, so a check on the device
@@ -1355,6 +1376,7 @@ const PipelineCache::Shader* PipelineCache::Translate(const CompiledProgram& pro
 	auto [found, inserted] = m_shaders.try_emplace(program.id);
 	if (inserted) {
 		KYTY_PROFILER_BLOCK("D3D12 translate shader");
+		const CompileStepTimer step_timer(Common::DebugCounters::Counter::ShaderCompileNs);
 		auto shader   = std::make_unique<Shader>();
 		shader->id    = program.id;
 		shader->stage = stage;
@@ -1729,7 +1751,9 @@ const PipelineCache::LinkedPrograms& PipelineCache::Link(const GraphicsPrograms&
 		return found->second;
 	}
 	KYTY_PROFILER_BLOCK("D3D12 link shaders");
+	const CompileStepTimer step_timer(Common::DebugCounters::Counter::PipelineCreateNs);
 	using Kind = D3D12::LinkedStage::Kind;
+	const bool mesh = vertex_info.stage.module->info.stage == ShaderType::Mesh;
 	// A mesh program run as a compute shader is drawn by its vertex stage, which reads its records.
 	const bool emulated = mesh && vertex_info.mesh.compute_emulation;
 	EXIT_IF(emulated && vertex.mesh_fetch == nullptr);
