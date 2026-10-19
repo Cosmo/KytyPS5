@@ -3,6 +3,8 @@
 
 #include "common/common.h"
 
+#include <string>
+
 #if KYTY_PLATFORM != KYTY_PLATFORM_WINDOWS
 #include <condition_variable>
 #include <mutex>
@@ -21,6 +23,8 @@ void SleepNano(uint64_t nanos);
 // 0 where sleeps wake on time (a PC's high-resolution timers, other systems).
 uint64_t CoarseTimerTickNs();
 bool IsMainThread();
+// The calling thread's name, as debuggers and the overlay's busiest threads show it (Linux keeps 15 characters).
+void SetCurrentName(const std::string& name);
 // Unique per thread; never reused by another thread.
 int GetThreadIdUnique();
 // Gives the calling thread the host's top-ranked physical core, which other emulator threads
