@@ -1,6 +1,7 @@
 // D3D12 command recording for draws prepared by the shared renderer code (renderer/renderDraw.cpp).
 
 #include "common/assert.h"
+#include "common/debugCounters.h"
 #include "common/logging/log.h"
 #include "common/profiler.h"
 #include "graphics/guest_gpu/gpu_defs.h"
@@ -433,6 +434,8 @@ void RenderExecutor::RecordEmulatedMeshDraw(CommandBuffer&                 buffe
 			trace.End(list, slot);
 		}
 	}
+	Common::DebugCounters::Add(Common::DebugCounters::Counter::Draws);
+	Common::DebugCounters::Add(Common::DebugCounters::Counter::DrawInstances, instances);
 }
 
 // As upstream's Vulkan renderer (renderer/renderCommands.cpp): a rect-list draw with copy_depth_to_color copies the depth target's
@@ -681,6 +684,8 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 		}
 	}
 	trace.End(list, slot);
+	Common::DebugCounters::Add(Common::DebugCounters::Counter::Draws);
+	Common::DebugCounters::Add(Common::DebugCounters::Counter::DrawInstances, draw.instance_count);
 
 	if (writes_memory) {
 		// Later work reads what this draw wrote.
