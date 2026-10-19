@@ -62,6 +62,8 @@ AppSettings LoadSettings() {
 	read("game_output", settings.game_output);
 	read("overlay_size", settings.overlay_size);
 	read("overlay_log_lines", settings.overlay_log_lines);
+	read("impulse_triggers", settings.impulse_triggers);
+	read("haptic_rumble", settings.haptic_rumble);
 	return settings;
 }
 
@@ -86,6 +88,8 @@ void SaveSettings(const AppSettings& settings) {
 	json["game_output"]      = settings.game_output;
 	json["overlay_size"]     = settings.overlay_size;
 	json["overlay_log_lines"] = settings.overlay_log_lines;
+	json["impulse_triggers"]           = settings.impulse_triggers;
+	json["haptic_rumble"]              = settings.haptic_rumble;
 	std::ofstream(SettingsPath(), std::ios::binary | std::ios::trunc) << json.dump(2);
 }
 

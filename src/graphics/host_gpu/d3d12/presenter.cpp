@@ -5,6 +5,7 @@
 #include "common/logging/log.h"
 #include "common/profiler.h"
 #include "common/threads.h"
+#include "graphics/host_gpu/frameResolution.h"
 #include "graphics/host_gpu/d3d12/d3d12Common.h"
 #include "graphics/host_gpu/d3d12/renderContext.h"
 #include "graphics/host_gpu/d3d12/windowContext.h"
@@ -251,6 +252,9 @@ void Presenter::Present(std::span<const Layer> layers) {
 			m_impl->frames.Release(previous.frame);
 		}
 		previous = layer;
+		if (layer.bus == 0 && !layer.frame->blank) {
+			FrameResolution::NoteOutput(layer.frame->width, layer.frame->height);
+		}
 	}
 }
 

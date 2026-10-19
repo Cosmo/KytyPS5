@@ -25,6 +25,7 @@
 #include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Core.h>
+#include <winrt/Windows.UI.ViewManagement.h>
 #include <winrt/Windows.UI.Xaml.Input.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
 
@@ -45,6 +46,7 @@ constexpr wchar_t GameMarkup[] = LR"xaml(
 <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
       Background="Black">
+  <SwapChainPanel x:Name="Panel" HorizontalAlignment="Center" VerticalAlignment="Center" />
       </StackPanel>
   </Grid>
 
@@ -94,6 +96,8 @@ constexpr wchar_t ProblemMarkup[] = LR"(
 struct RunRequest {
 	std::filesystem::path folder;
 	std::string           title_id;
+	// How many times the app restarted for this game (retry=<n>, see EmulatorHost::RestartForAddressCollision).
+	uint32_t retry = 0;
 };
 
 	if (arguments.empty()) {
@@ -102,8 +106,20 @@ struct RunRequest {
 	try {
 			return std::nullopt;
 		}
+		RunRequest request;
+		bool       found = false;
 			if (entry.Name() == L"game") {
+				request.folder = std::filesystem::path(std::wstring(entry.Value()));
+				found          = true;
+			} else if (entry.Name() == L"title") {
+				request.title_id = winrt::to_string(entry.Value());
+				found            = true;
+			} else if (entry.Name() == L"retry") {
+				request.retry = static_cast<uint32_t>(std::wcstoul(std::wstring(entry.Value()).c_str(), nullptr, 10));
 			}
+		}
+		if (found) {
+			return request;
 		}
 	} catch (const winrt::hresult_error&) {
 	}
@@ -254,6 +270,23 @@ xaml::UIElement CreateEmulatorPage(std::filesystem::path game) {
 	auto page = xaml::Markup::XamlReader::Load(GameMarkup).as<xaml::Controls::Grid>();
 	page.FindName(L"Title").as<xaml::Controls::TextBlock>().Text(title);
 	auto panel = page.FindName(L"Panel").as<xaml::Controls::SwapChainPanel>();
+	// The game's picture is 16:9: the panel is the largest 16:9 rectangle that fits the window (black bars around it), so the picture is never stretched.
+	page.SizeChanged([panel](auto const& sender, auto const&) {
+		const auto   area   = sender.template as<xaml::FrameworkElement>();
+		const double width  = area.ActualWidth();
+		const double height = area.ActualHeight();
+		if (width <= 0.0 || height <= 0.0) {
+			return;
+		}
+		double panel_width  = width;
+		double panel_height = width * 9.0 / 16.0;
+		if (panel_height > height) {
+			panel_height = height;
+			panel_width  = height * 16.0 / 9.0;
+		}
+		panel.Width(panel_width);
+		panel.Height(panel_height);
+	});
         EmulatorHost::Get().SetPanelSize(static_cast<float>(panel.ActualWidth()),
 		                                                     static_cast<float>(panel.ActualHeight()),
 	};
@@ -368,6 +401,10 @@ void App::Show(winrt::hstring const& activation_arguments) {
 	auto window = xaml::Window::Current();
 	if (window.Content() == nullptr) {
 		WaitForGameFolders();
+		const auto run_request = RunRequestFromArguments(arguments);
+		if (run_request) {
+			EmulatorHost::Get().SetRestartAttempts(run_request->retry);
+		}
 			window.Content(CreateLibraryPage());
 		} else if (!request->title_id.empty()) {
 			window.Content(CreateTitlePage(request->title_id));
@@ -375,7 +412,13 @@ void App::Show(winrt::hstring const& activation_arguments) {
 			window.Content(CreateGamePage(request->folder));
 		}
 	}
+	// On a PC the window opens 16:9 (the games' picture is); a console is always full screen. The preferred size applies from the next start of the app,
+	// the resize to this one.
+	namespace view = winrt::Windows::UI::ViewManagement;
+	view::ApplicationView::PreferredLaunchWindowingMode(view::ApplicationViewWindowingMode::PreferredLaunchViewSize);
+	view::ApplicationView::PreferredLaunchViewSize(winrt::Windows::Foundation::Size {1280.0f, 720.0f});
 	window.Activate();
+	(void)view::ApplicationView::GetForCurrentView().TryResizeView(winrt::Windows::Foundation::Size {1280.0f, 720.0f});
 }
 
 xaml::Markup::IXamlType App::GetXamlType(xaml::Interop::TypeName const& type) {

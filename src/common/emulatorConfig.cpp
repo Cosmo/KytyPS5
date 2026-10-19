@@ -289,6 +289,7 @@ std::filesystem::path FontFolder() {
 bool RedZoneProtectionEnabled() {
 	return g_config->red_zone_protection_enabled;
 }
+
 #endif
 
 const Keymap& GetKeymap() {

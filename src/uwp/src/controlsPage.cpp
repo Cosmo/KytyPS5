@@ -1,6 +1,7 @@
 #include "controlsPage.h"
 
 #include "input.h"
+#include "settings.h"
 
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.h>
@@ -75,6 +76,8 @@ xaml::Style AppStyle(const wchar_t* key) {
 		ps5.TextWrapping(xaml::TextWrapping::Wrap);
 		xaml::Controls::Grid::SetColumn(ps5, 1);
 	}
+
+}
 
 struct Page {
 	std::function<void()> back;

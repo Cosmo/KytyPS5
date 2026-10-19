@@ -84,6 +84,9 @@ constexpr wchar_t OverlayMarkup[] = LR"xaml(
           <RowDefinition Height="8" />
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
+          <RowDefinition Height="8" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
       </Grid>
@@ -242,6 +245,8 @@ struct GameOverlay::State {
 	xaml::Controls::Grid       graph {nullptr};
 	xaml::Shapes::Line         budget {nullptr};
 	xaml::Shapes::Polyline     frames {nullptr};
+	xaml::Controls::TextBlock  output_resolution {nullptr};
+	xaml::Controls::TextBlock  render_resolution {nullptr};
 	xaml::Controls::TextBlock  memory {nullptr};
 	xaml::Controls::TextBlock  drawing_shaders {nullptr};
 	xaml::Controls::TextBlock  compute_shaders {nullptr};
@@ -263,6 +268,13 @@ void GameOverlay::State::Update() {
 
 		}
 	}
+
+	// Resolutions of the last frame: "-" before the first flip, and for render when the frame drew no scene (a menu).
+	const auto resolutions = CurrentFrameResolutions();
+	const auto size        = [](uint32_t width, uint32_t height) {
+		return width == 0 || height == 0 ? std::wstring(L"\u2013") : std::to_wstring(width) + L" \u00d7 " + std::to_wstring(height);
+	};
+	render_resolution.Text(size(resolutions.render_width, resolutions.render_height));
 
 	// Memory: on Xbox the limit is the app's budget; on a PC it's no real limit.
 	const uint64_t used  = winrt::Windows::System::MemoryManager::AppMemoryUsage();
@@ -339,6 +351,8 @@ GameOverlay::GameOverlay(xaml::Controls::Grid const& page, uint32_t index,
 	state.graph            = find(L"Graph").as<xaml::Controls::Grid>();
 	state.budget           = find(L"Budget").as<xaml::Shapes::Line>();
 	state.frames           = find(L"Frames").as<xaml::Shapes::Polyline>();
+	state.output_resolution = find(L"OutputResolution").as<xaml::Controls::TextBlock>();
+	state.render_resolution = find(L"RenderResolution").as<xaml::Controls::TextBlock>();
 	state.controllers      = find(L"Controllers").as<xaml::Controls::Grid>();
 	state.log              = find(L"Log").as<xaml::Controls::TextBlock>();
 	page.Children().InsertAt(index, state.root);

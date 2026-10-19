@@ -25,6 +25,10 @@ struct AppSettings {
 	// The overlay's size: 0 small, 1 medium, 2 large (OverlaySizes in overlay.cpp).
 	// How many of the log's last lines the overlay shows: 2 to 20 (OverlayLogLines in overlay.cpp).
 	uint32_t overlay_log_lines = 20;
+	// The settings page, Controller (ControllerOptions in input.h): the games' adaptive trigger effects rumble the triggers' motors. On.
+	bool impulse_triggers = true;
+	// The settings page, Controller: the DualSense's haptic feedback as gentle rumble. On.
+	bool haptic_rumble = true;
 };
 [[nodiscard]] AppSettings LoadSettings();
 void                      SaveSettings(const AppSettings& settings);
