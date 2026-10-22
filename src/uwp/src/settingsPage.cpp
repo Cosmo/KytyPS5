@@ -5,6 +5,7 @@
 #include "input.h"
 #include "settings.h"
 #include "trophiesPage.h"
+#include "xboxLook.h"
 
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.h>
@@ -16,6 +17,8 @@
 #include <winrt/Windows.UI.Xaml.Controls.h>
 #include <winrt/Windows.UI.Xaml.Input.h>
 #include <winrt/Windows.UI.Xaml.Markup.h>
+#include <winrt/Windows.UI.Xaml.Media.h>
+#include <winrt/Windows.UI.h>
 
 #include <algorithm>
 #include <array>
@@ -37,7 +40,11 @@ struct Resolution {
 	uint32_t       height;
 	const wchar_t* name;
 };
+// The TV resolution the games are told (VideoOutGetOutputStatus): 1080p below 3840 × 2160, 4K from it. A game that doesn't ask always hears 4K, and
+// the picture is scaled to the screen either way, so these two are all there is to choose.
 constexpr std::array RESOLUTIONS = {
+    Resolution {1920, 1080, L"1080p"},
+    Resolution {3840, 2160, L"4K"},
 };
 
 // By the system's language ID, as the desktop launcher lists them.
@@ -77,17 +84,65 @@ constexpr std::array CONSOLE_LANGUAGES = {
 constexpr wchar_t SettingsMarkup[] = LR"xaml(
 <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" Padding="0,40,0,32">
   <Grid.RowDefinitions>
     <RowDefinition Height="Auto" />
     <RowDefinition Height="*" />
+    <RowDefinition Height="Auto" />
   </Grid.RowDefinitions>
+  <!-- As the Xbox's Settings: the categories on the left (the chosen one in its green), the settings of the chosen one in columns of tiles
+       (SettingTile, 219 wide, 36 between columns), and next to them the explanation of the one with the focus. -->
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="220" />
+      <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
+    <Grid>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+      <ListView x:Name="Categories" SelectionMode="Single" Padding="0">
+        <ListView.Resources>
+          <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#54A81B" />
+          <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#5FB526" />
+          <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#4A9518" />
+          <SolidColorBrush x:Key="ListViewItemForegroundSelected" Color="White" />
+        </ListView.Resources>
+        <ListView.ItemContainerStyle>
+          <Style TargetType="ListViewItem">
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="Padding" Value="48,0,12,0" />
+            <Setter Property="MinHeight" Value="34" />
+          </Style>
+        </ListView.ItemContainerStyle>
+        <x:String>Display</x:String>
+        <x:String>Controller</x:String>
+        <x:String>Memory and quality</x:String>
+        <x:String>Developer</x:String>
+      </ListView>
+      <TextBlock Grid.Row="1" Margin="48,12,12,0" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
                  Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
+                 Text="Game settings apply to the next game you start." />
+    </Grid>
+
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
+      <ScrollViewer x:Name="Panels" VerticalScrollBarVisibility="Hidden" Padding="0,0,0,16">
+        <Grid>
+
+
+
+          </StackPanel>
+
             <!-- A menu where there is more than one way to choose (the Xbox's Development Files), else the picker at once. -->
             <DropDownButton x:Name="AddFolderMenu" Content="Add folder" Visibility="Collapsed" />
             <!-- As a game folder's row: the path, its state under it. -->
             <StackPanel>
               <TextBlock x:Name="UserDataPath" TextWrapping="Wrap" />
               <TextBlock x:Name="UserDataStatus" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+            </StackPanel>
             <DropDownButton x:Name="ChooseUserData" Content="Choose folder" />
             <!-- Where the games' compiled shaders and pipelines go, as the data folder's row. -->
             <TextBlock Text="Shader cache" Style="{StaticResource BodyTextBlockStyle}" Margin="0,24,0,-8" />
@@ -105,12 +160,28 @@ constexpr wchar_t SettingsMarkup[] = LR"xaml(
               </StackPanel>
               <DropDownButton x:Name="ChooseLogs" Content="Choose folder" />
             </StackPanel>
+          </StackPanel>
+
+          <StackPanel x:Name="Memory" Orientation="Horizontal" Spacing="36" Visibility="Collapsed">
+            <StackPanel x:Name="MemoryGroup" Width="219" Spacing="8" />
+            <StackPanel x:Name="TextureGroup" Width="219" Spacing="8" />
+          </StackPanel>
+
           <StackPanel x:Name="Developer" Orientation="Horizontal" Spacing="36" Visibility="Collapsed">
             <StackPanel Width="219" Spacing="8">
               <TextBlock x:Name="RemoveShadersStatus" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
               <Button x:Name="ResetTrophies" Content="Reset all trophies" HorizontalAlignment="Stretch" Margin="0,8,0,0" />
               <TextBlock x:Name="ResetTrophiesStatus" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
             </StackPanel>
+          </StackPanel>
+        </Grid>
+      </ScrollViewer>
+      <!-- The explanation of the setting with the focus, or of the category: a paragraph each for what it does, its effect and a warning. -->
+                  Spacing="12" />
+    </Grid>
+  </Grid>
+  <Border x:Name="Hints" Grid.Row="2" Style="{StaticResource HintBarStyle}" Margin="48,16,48,0" />
+</Grid>)xaml";
 
 enum class ControllerPage { Players, Servers, Feedback, Motion };
 struct SettingsState {
@@ -139,7 +210,17 @@ void ShowWritableFolder(xaml::Controls::TextBlock const& path_text, xaml::Contro
 		path_text.Text(DefaultDataFolderName());
 		return;
 	}
+	// Windows' "file not found", "path not found" and "device not ready": the folder or its drive is not there, which no access helps.
+	constexpr std::array<uint32_t, 3> MISSING = {2, 3, 21};
 	const auto                        error   = write_error(path);
+	if (error == 0) {
+	} else if (std::find(MISSING.begin(), MISSING.end(), error) != MISSING.end()) {
+	} else {
+		// Only a PC can give apps access to a folder: on the Xbox, the drive goes to a PC for it, where its letter differs (GrantCommand writes X:).
+		                             (IsXbox() ? L"To allow it, plug the drive into a PC and run this there as administrator, with the drive's letter for X:\n"
+		                                       : L"To allow it, run this as administrator:\n") +
+		                             GrantCommand(path, true));
+	}
 }
 
 // Saves, patches and trophies are written with the *FromApp functions (Common::File).
@@ -204,6 +285,7 @@ void ListFolders(const std::shared_ptr<SettingsState>& state) {
 		xaml::Controls::TextBlock status;
 		const auto error = ListError(folder);
 		status.Text(error == 0 ? winrt::hstring(L"Readable")
+		                       : L"Can't be read. Error code " + winrt::to_hstring(error) + L". The library shows how to allow it.");
 		status.Style(xaml::Application::Current().Resources().Lookup(winrt::box_value(L"CaptionTextBlockStyle"))
 		                 .as<xaml::Style>());
 		xaml::Controls::StackPanel text;
@@ -242,8 +324,22 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	auto& settings  = state->settings;
 	const auto save = [state] { SaveSettings(state->settings); };
 
+	SetHints(page.FindName(L"Hints").as<xaml::Controls::Border>(), {{XboxButton::A, L"Select"}, {XboxButton::B, L"Back"}});
+	const auto panel       = [&page](const wchar_t* name) { return page.FindName(name).as<xaml::Controls::Panel>(); };
+	const auto explanation = page.FindName(L"Explanation").as<xaml::Controls::StackPanel>();
 
+	{
+		std::vector<std::wstring> names;
+		for (const auto& resolution: RESOLUTIONS) {
+			names.emplace_back(resolution.name);
 		}
+		const size_t selected = settings.screen_width >= 3840 && settings.screen_height >= 2160 ? 1 : 0;
+		AddChoice(
+		    [state, save](size_t index) {
+			    state->settings.screen_width  = RESOLUTIONS[index].width;
+			    state->settings.screen_height = RESOLUTIONS[index].height;
+			    save();
+		    },
 	}
 		    IsXbox() ? Paragraphs {L"The refresh rate the console reports to games. Most games are made for 60 Hz.",
 		                           L"At 120 Hz, games with a 120 Hz mode switch to it, but the Xbox in Dev Mode shows at most 60 pictures a second, whatever your "
@@ -298,9 +394,28 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 
 	auto user_name = page.FindName(L"UserName").as<xaml::Controls::TextBox>();
 	user_name.Text(winrt::to_hstring(settings.user_name));
+	// The games take up to 16 bytes of UTF-8 (a longer or empty name keeps the default, Kyty): the box takes no more, so that letters outside
+	// ASCII, which take 2 to 4 bytes, can't make the name silently fall back.
+	user_name.BeforeTextChanging([](auto const&, xaml::Controls::TextBoxBeforeTextChangingEventArgs const& args) {
+		if (winrt::to_string(args.NewText()).size() > 16) {
+			args.Cancel(true);
+		}
+	});
 		save();
 	});
+	Explain(user_name, explanation,
+	        {L"The name the games show for player 1.", L"Players 2 to 4 are called Player 2, Player 3 and Player 4.",
+	         L"It fits 16 letters. Accented and non-Latin letters take more room. An empty name shows as Kyty."});
 
+	{
+		std::vector<std::wstring> languages(CONSOLE_LANGUAGES.begin(), CONSOLE_LANGUAGES.end());
+		AddChoice(
+		    std::min<size_t>(settings.console_language, CONSOLE_LANGUAGES.size() - 1),
+		    [state, save](size_t index) {
+			    state->settings.console_language = static_cast<uint32_t>(index);
+			    save();
+		    },
+		    {L"The system language the games use for text and speech, where a game offers it.", L"Trophy names follow it too."});
 	}
 	AddChoice(
 	    panel(L"System"), explanation, L"Audio output", {L"TV", L"AV amplifier", L"Sound bar", L"Headphones"},
@@ -333,19 +448,86 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	    },
 	    {L"A message a game shows, such as an error or the PSN sign-in, presses its button by itself after 5 seconds."});
 
+	// Memory and quality. Game memory paging: Automatic is "not set" (on where the app's memory limit is small), the others are the cap in MB.
+	const auto memory   = panel(L"MemoryGroup");
+	const auto textures = panel(L"TextureGroup");
+	AddHeading(textures, L"Textures");
 	{
+		std::vector<std::pair<uint32_t, std::wstring>> choices = {{0xFFFFFFFFu, L"Automatic"},         {0, L"Off: all game memory stays in RAM"},
 		                                                          {1500, L"Up to 1500 MB in RAM"},  {2000, L"Up to 2000 MB in RAM"},
 		                                                          {3000, L"Up to 3000 MB in RAM"},  {4000, L"Up to 4000 MB in RAM"},
 		                                                          {5120, L"Up to 5120 MB in RAM"}};
 		if (std::none_of(choices.begin(), choices.end(), [&](const auto& choice) { return choice.first == settings.guest_ram_budget_mb; })) {
+			choices.emplace_back(settings.guest_ram_budget_mb, L"Up to " + std::to_wstring(settings.guest_ram_budget_mb) + L" MB in RAM, from the settings file");
 		}
+		std::vector<std::wstring> names;
+		size_t                    selected = choices.size();
 		for (size_t index = 0; index < choices.size(); index++) {
+			names.push_back(choices[index].second);
 			if (choices[index].first == settings.guest_ram_budget_mb) {
+				selected = index;
 			}
 		}
+		AddChoice(
+		    memory, explanation, L"Game memory paging", std::move(names), selected,
+		    [state, choices, save](size_t index) {
+			    state->settings.guest_ram_budget_mb = choices[index].first;
+			    save();
+		    },
+		    {L"When game memory goes over its limit, the parts the game has not used lately move to the swap file. They load back when the game "
+		     L"needs them.",
+		     L"Off can crash games that need more memory than there is."});
 	}
+	AddChoice(
+	    textures, explanation, L"Texture detail", {L"Full", L"Half resolution", L"Quarter resolution", L"Eighth resolution", L"Sixteenth resolution"},
+	    std::min<uint32_t>(settings.texture_mip_skip, 4),
+	    [state, save](size_t index) {
+		    state->settings.texture_mip_skip = static_cast<uint32_t>(index);
+		    save();
+	    },
+	    {L"Big compressed textures with mipmaps load at a lower resolution to save GPU memory.",
+	     L"Surfaces seen up close look blurrier. Distant surfaces look the same."});
+	{
+		constexpr std::array<uint32_t, 5> TEXTURE_SIZES = {256, 512, 1024, 2048, 4096};
+		std::vector<std::wstring>         names;
+		size_t                            selected = 3;
+		for (size_t index = 0; index < TEXTURE_SIZES.size(); index++) {
+			names.push_back(std::to_wstring(TEXTURE_SIZES[index]) + L" px");
+			if (TEXTURE_SIZES[index] == settings.texture_mip_skip_min_size) {
+				selected = index;
+			}
 		}
+		AddChoice(
+		    textures, explanation, L"Textures count as big from", std::move(names), selected,
+		    [state, TEXTURE_SIZES, save](size_t index) {
+			    state->settings.texture_mip_skip_min_size = TEXTURE_SIZES[index];
+			    save();
+		    },
+		    {L"Only textures at least this large get a lower resolution. The size is the longer side, in pixels.",
+		     L"Smaller textures keep their full resolution."});
 	}
+	AddSwitch(
+	    textures, explanation, L"Shrink uncompressed textures too", settings.texture_mip_skip_uncompressed,
+	    [state, save](bool on) {
+		    state->settings.texture_mip_skip_uncompressed = on;
+		    save();
+	    },
+	    {L"Uncompressed textures with mipmaps get a lower resolution as well.", L"Saves more memory, but some text and menu images can become blurry."});
+	AddChoice(
+	    textures, explanation, L"Texture sharpness", {L"Full", L"One level softer", L"Two levels softer", L"Three levels softer", L"Four levels softer"},
+	    std::min<uint32_t>(settings.texture_lod_bias, 4),
+	    [state, save](size_t index) {
+		    state->settings.texture_lod_bias = static_cast<uint32_t>(index);
+		    save();
+	    },
+	    {L"Textures are drawn from their smaller versions. This saves no memory.", L"Can be a little faster when the GPU is the limit, but blurrier."});
+	AddSwitch(
+	    textures, explanation, L"Anisotropic filtering", settings.anisotropic_filtering,
+	    [state, save](bool on) {
+		    state->settings.anisotropic_filtering = on;
+		    save();
+	    },
+	    {L"Keeps textures sharp on surfaces seen at an angle, where the game asks for it.", L"Off uses plain filtering instead. It can be a little faster."});
 	{
 		std::vector<std::pair<uint32_t, std::wstring>> choices = {{0, L"Off"}, {128, L"128 MB"}, {256, L"256 MB"}, {512, L"512 MB"}, {768, L"768 MB"}, {1024, L"1024 MB"}};
 		if (std::none_of(choices.begin(), choices.end(), [&](const auto& choice) { return choice.first == settings.swap_pool_mb; })) {
@@ -368,6 +550,13 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		    {L"Keeps recently swapped game memory compressed in RAM, so it comes back faster than from the swap file.",
 		     L"A bigger pool holds more, but leaves the game less RAM. Takes effect the next time a game starts."});
 	}
+	AddSwitch(
+	    memory, explanation, L"Compact GPU memory allocation", settings.gpu_memory_savings,
+	    [state, save](bool on) {
+		    state->settings.gpu_memory_savings = on;
+		    save();
+	    },
+	    {L"Uses smaller blocks of GPU memory and makes some buffers only when they are needed.",
 
 	// Storage: game folders, and the data folder. Where the Xbox's Development Files can be read (the system's folder picker doesn't show it),
 	// Add folder opens a menu: the picker (File Explorer, as the Xbox shows it) or a panel with Development Files' folders. Choose folder always
@@ -503,6 +692,39 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		args.TargetRect(target);
 	});
 	AddSwitch(
+	    developer, explanation, L"Graphics debug layer", settings.debug_layer,
+	    [state, save](bool on) {
+		    state->settings.debug_layer = on;
+		    save();
+	    },
+	    {L"Reports graphics errors in the log.", L"Makes games slower.",
+	     IsXbox() ? L"Where the console doesn't have it, the log says debug layer off."
+	              : L"It needs the Windows feature Graphics Tools. Without it, the log says debug layer off."});
+	AddSwitch(
+	    developer, explanation, L"Detailed log", settings.game_output,
+	    [state, save](bool on) {
+		    state->settings.game_output = on;
+		    save();
+	    },
+	    {L"Adds the game's printf output and the emulator's trace to the log. It also shows warnings that are otherwise hidden.",
+	     L"Makes games slower. The log can grow by thousands of lines a second."});
+	AddSwitch(
+	    developer, explanation, L"Detailed memory report", settings.gpu_memory_log,
+	    [state, save](bool on) {
+		    state->settings.gpu_memory_log = on;
+		    save();
+	    },
+	    {L"Writes the GPU memory to the log every 10 seconds. While the swap file is in use, also the swap file and the game's memory.",
+	     L"Each report causes a short pause."});
+	AddSwitch(
+	    developer, explanation, L"GPU crash diagnostics", settings.gpu_crash_diagnostics,
+	    [state, save](bool on) {
+		    state->settings.gpu_crash_diagnostics = on;
+		    save();
+	    },
+	    {L"When the GPU hangs or crashes, the log names the shaders it was running and saves them.", L"Makes games slower."});
+	AddSwitch(
+	AddSwitch(
 	    testing, explanation, L"Hardware video decoding", settings.video_hardware_decode,
 	    [state, save](bool on) {
 		    state->settings.video_hardware_decode = on;
@@ -542,6 +764,8 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	    {L"Draws the surfaces games refine on the GPU, such as water and terrain.", L"When off, those surfaces are not drawn."});
 	// The games' compiled shaders (ShaderCacheFolder, a file or two per game): each game compiles them afresh on its next start.
 	auto remove_shaders_status = page.FindName(L"RemoveShadersStatus").as<xaml::Controls::TextBlock>();
+	auto remove_shaders        = page.FindName(L"RemoveShaders").as<xaml::Controls::Button>();
+	Explain(remove_shaders, explanation, {L"Deletes the compiled shaders of all games.", L"Each game compiles them again on its next start."});
 	remove_shaders.Click([remove_shaders_status, state](auto const&, auto const&) {
 		std::error_code error;
 		uint64_t        files = 0;
@@ -577,7 +801,37 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		                                      : L"Reset the trophies of " + std::to_wstring(games) + (games == 1 ? L" game" : L" games"));
 	});
 
+	// The chosen category's settings, in the categories' order (the markup's panels).
+	auto categories = page.FindName(L"Categories").as<xaml::Controls::ListView>();
+	auto panels     = page.FindName(L"Panels").as<xaml::Controls::ScrollViewer>();
+	std::vector<xaml::UIElement> category_panels;
+		category_panels.push_back(page.FindName(name).as<xaml::UIElement>());
+	}
+	// The explanation while a category is chosen and before a setting of it has the focus.
+	const std::vector<Paragraphs> category_explanations = {
+	    {},
+	    {},
 	    {L"The console's own settings: the user's name, the language, the intro logos and the home screen music."},
+	    {},
+	};
+			ShowExplanation(explanation, category_explanations[static_cast<size_t>(index)]);
+		}
+	};
+		if (index < 0) {
+			return;
+		}
+		for (size_t panel_index = 0; panel_index < category_panels.size(); panel_index++) {
+			category_panels[panel_index].Visibility(panel_index == static_cast<size_t>(index) ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
+		}
+		panels.ChangeView(nullptr, 0.0, nullptr, true);
+	});
+	categories.SelectedIndex(0);
+	// Whether the focus is in the settings (B goes back to the categories) or in the categories (B leaves the page).
+	auto in_panel = std::make_shared<bool>(false);
+	panels.GotFocus([in_panel](auto const&, auto const&) { *in_panel = true; });
+		*in_panel = false;
+	});
+
 	// Back: B, Escape or the window's back button (shown while the page is open).
 		if (state->folder_back) {
 			const auto back = state->folder_back; // (a copy: going back may end the panel)
@@ -585,6 +839,10 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 				return;
 			}
 			state->folder_back = nullptr;
+		}
+		if (*in_panel) {
+			categories.Focus(xaml::FocusState::Keyboard);
+			return;
 		}
 		if (!state->left) {
 			state->left = true;

@@ -25,6 +25,7 @@ struct AppSettings {
 	std::filesystem::path logs_path;
 	// Settings › Storage: the folder whose _PipelineCache subfolder keeps the games' compiled shaders and pipelines; empty: LocalState.
 	std::filesystem::path shader_cache_path;
+	uint32_t                           screen_width  = 1280; // the TV resolution the games are told: 1080p below 3840 × 2160 (the settings page)
 	uint32_t                           screen_height = 720;
 	bool                               vsync         = false;
 	std::string                        user_name     = "Kyty";

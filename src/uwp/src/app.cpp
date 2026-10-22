@@ -20,6 +20,7 @@
 #include "trophyToast.h"
 #include "controlsPage.h"
 #include "settings.h"
+#include "xboxLook.h"
 
 #include <windows.h>
 #include <fileapifromapp.h>
@@ -326,6 +327,7 @@ std::optional<GameProblem> CheckGame(const std::filesystem::path& game) {
 		return GameProblem {L"No game in this folder", L"The folder has no eboot.bin."};
 	}
 	return GameProblem {L"The game can't be read",
+	                    winrt::hstring(L"Error code ") +
 	                        winrt::to_hstring(static_cast<uint32_t>(error))};
 }
 
@@ -822,6 +824,7 @@ void App::Show(winrt::hstring const& activation_arguments) {
 	}
 	if (!m_resources_loaded) {
 		Resources().MergedDictionaries().Append(winrt::Microsoft::UI::Xaml::Controls::XamlControlsResources());
+		Resources().MergedDictionaries().Append(XboxLookResources());
 		m_resources_loaded = true;
 	}
 	auto window = xaml::Window::Current();

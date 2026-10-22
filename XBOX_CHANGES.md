@@ -160,3 +160,9 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | UWP app: compiled shaders | The games' compiled shaders can live in a chosen folder (Settings › Storage › Shader cache), and be deleted for one game or all | `common/emulatorConfig.*`, `renderer/pipeline/pipelineCache.cpp` | Series X: deleting all works; the folder and the per-game delete not tried |
 | UWP app: game folders from Development Files | Game folders and the data folder can be chosen in Development Files, which the Xbox's folder picker doesn't show | none | Series X: games and a data folder in Development Files |
 | UWP app: a folder for logs and dumps | Logs and frame dumps can go to internal storage or Development Files, where a PC can open them | none | Series X: both logs in a Development Files folder |
+
+## UWP app: settings
+
+| Change | What | Upstream files touched | Checked |
+| --- | --- | --- | --- |
+| UWP app: the Xbox's look | Screens measured on the Series X's own: one hint bar, the Xbox's text size, settings as tiles with an explanation next to them, upstream's Kyty logo on the tiles and the splash screen | none | Series X: matches the Xbox's own screens |

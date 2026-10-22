@@ -9,6 +9,7 @@
 #include "input.h"
 #include "settings.h"
 #include "titleMusic.h"
+#include "xboxLook.h"
 
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -40,6 +41,8 @@ namespace {
 
 namespace xaml = winrt::Windows::UI::Xaml;
 
+// Covers are 512x512 and shown at 88 effective pixels (176 pixels on the Xbox): decoded at 256, they stay sharp.
+constexpr int COVER_WIDTH = 256;
 // Backgrounds are 3840x2160; decoded smaller, they stay sharp enough under the shading.
 constexpr int BACKDROP_WIDTH = 1920;
 
@@ -52,6 +55,8 @@ constexpr wchar_t LauncherMarkup[] = LR"xaml(
     <!-- A cover: with focus it grows a little and gets a ring. -->
     <Style x:Key="CoverStyle" TargetType="Button">
       <Setter Property="UseSystemFocusVisuals" Value="False" />
+      <Setter Property="Width" Value="88" />
+      <Setter Property="Height" Value="88" />
       <Setter Property="Padding" Value="0" />
       <Setter Property="Template">
         <Setter.Value>
@@ -122,6 +127,7 @@ constexpr wchar_t LauncherMarkup[] = LR"xaml(
 
   <!-- In effective pixels, which the system scales per device (a TV gets the "10-foot" size); a
        larger window gives more room, not larger text. -->
+    <Grid x:Name="Layout" Padding="0,40,0,32" XYFocusKeyboardNavigation="Enabled">
       <Grid.RowDefinitions>
         <RowDefinition Height="Auto" />
         <RowDefinition Height="Auto" />
@@ -133,6 +139,7 @@ constexpr wchar_t LauncherMarkup[] = LR"xaml(
 
       <Grid Margin="48,0">
         <StackPanel Spacing="2">
+          <TextBlock Text="Library" Style="{StaticResource PageTitleTextBlockStyle}" />
           <TextBlock x:Name="Count" Style="{StaticResource BodyTextBlockStyle}"
                      Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}" />
         </StackPanel>
@@ -201,9 +208,11 @@ constexpr wchar_t LauncherMarkup[] = LR"xaml(
 
       <ScrollViewer Grid.Row="4" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden"
                     VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" IsTabStop="False">
+        <StackPanel x:Name="Covers" Orientation="Horizontal" Spacing="8" Padding="48,16,48,16"
                     XYFocusKeyboardNavigation="Enabled" />
       </ScrollViewer>
 
+      <Border x:Name="Hints" Grid.Row="5" Style="{StaticResource HintBarStyle}" Margin="48,16,48,0" />
     </Grid>
 
   <!-- A game's options (Menu button, right click), in the system's look: its details, the pipeline mode, play, an activity, cheats, hide. -->
@@ -966,6 +975,10 @@ xaml::Controls::Button CreateCover(const std::shared_ptr<Launcher>& launcher, si
 	name.TextWrapping(xaml::TextWrapping::WrapWholeWords);
 	name.TextAlignment(xaml::TextAlignment::Center);
 	name.VerticalAlignment(xaml::VerticalAlignment::Center);
+	name.Margin({6, 6, 6, 6});
+	name.FontSize(12);
+	name.MaxLines(4);
+	name.TextTrimming(xaml::TextTrimming::CharacterEllipsis);
 
 	xaml::Controls::Border cover;
 	cover.CornerRadius({4, 4, 4, 4});
@@ -1170,6 +1183,9 @@ xaml::UIElement CreatePage(LauncherActions actions, bool scan, std::optional<siz
 	launcher->details_scroll = find(L"DetailsScroll").as<xaml::Controls::ScrollViewer>();
 	launcher->details_rows   = find(L"DetailsRows").as<xaml::Controls::StackPanel>();
 	launcher->details_game   = find(L"DetailsGame").as<xaml::Controls::TextBlock>();
+	SetHints(find(L"Hints").as<xaml::Controls::Border>(),
+	         {{XboxButton::A, L"Play"}, {XboxButton::Y, L"Scan again"}, {XboxButton::Menu, L"Options"}});
+	SetHints(find(L"OptionsHints").as<xaml::Controls::Border>(), {{XboxButton::A, L"Select"}, {XboxButton::B, L"Back"}});
 	SetHints(find(L"DetailsHints").as<xaml::Controls::Border>(), {{XboxButton::B, L"Back"}});
 	auto options = launcher->options_items.Items();
 	options.Append(OptionEntry(OPTION_PIPELINES, &launcher->pipelines_value));
