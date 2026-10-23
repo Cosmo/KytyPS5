@@ -66,6 +66,9 @@ struct HostShaderFeatures {
 	// and their value is chosen afterwards, instead of branching around them on the lane's EXEC bit and the bounds check. Loads
 	// have no side effect, so the result is the same; the shaders get far fewer blocks, which the Xbox's driver compiles much faster.
 	bool speculative_buffer_loads = false;
+	// The host has no clock shaders can read (DXIL has none): S_MEMREALTIME reads all ones, as it did before the
+	// translator read the host's device clock.
+	bool realtime_clock_placeholder = false;
 	// Compute shaders have no derivatives (D3D12 below shader model 6.6): a compute program's LOD query (image_get_lod) takes the
 	// coordinates' derivatives from its quad (lanes 4n to 4n + 3, as the guest GPU's compute quads are) and works out the level
 	// itself, instead of the host's derivative groups.
