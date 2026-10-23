@@ -94,3 +94,4 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | Change | What | Upstream files touched | Checked |
 | --- | --- | --- | --- |
 | D3D12: 64-bit atomics under a lock | Shader model 6.4 has no 64-bit atomics: image, buffer and shared memory atomics take a lock word of a 4 MB table and work on two dwords; 64-bit reads take the same lock | `recompiler/ir/` (1), `renderer/pipeline/` (1), `spirv/` (5) | Series X: a game's shader translates and runs |
+| D3D12: guest buffer reads without branches | Where the shader fixes the buffer's slot, a guest buffer read runs for every lane and its value is selected afterwards, so big shaders have far fewer blocks to compile | `spirv/spirvEmitterInternal.h`, `spirv/spirvEmitterMemory.cpp` | Series X: a heavy game's pipelines compile in 39 s instead of 66 s |
