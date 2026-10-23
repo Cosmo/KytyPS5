@@ -61,6 +61,11 @@ AppSettings LoadSettings() {
 	read("vsync", settings.vsync);
 	read("user_name", settings.user_name);
 	read("console_language", settings.console_language);
+	read("emulate_psn", settings.emulate_psn);
+	read("lod_stats", settings.lod_stats);
+	read("pro_mode", settings.pro_mode);
+	read("guest_tsc", settings.guest_tsc);
+	read("occlusion_queries", settings.occlusion_queries);
 	read("tessellation", settings.tessellation);
 	read("debug_layer", settings.debug_layer);
 	read("game_output", settings.game_output);
@@ -109,6 +114,11 @@ void SaveSettings(const AppSettings& settings) {
 	json["vsync"]            = settings.vsync;
 	json["user_name"]        = settings.user_name;
 	json["console_language"] = settings.console_language;
+	json["emulate_psn"]            = settings.emulate_psn;
+	json["lod_stats"]              = settings.lod_stats;
+	json["pro_mode"]               = settings.pro_mode;
+	json["guest_tsc"]              = settings.guest_tsc;
+	json["occlusion_queries"]      = settings.occlusion_queries;
 	json["tessellation"]           = settings.tessellation;
 	json["debug_layer"]      = settings.debug_layer;
 	json["game_output"]      = settings.game_output;

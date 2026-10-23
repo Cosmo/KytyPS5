@@ -1335,12 +1335,15 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 	if (writes_memory) {
 		buffer.GlobalMemoryBarrier();
 	}
+	auto& occlusion_queries = m_context.GetOcclusionQueries();
 	if (emulated_mesh) {
+		const int32_t occlusion_query = occlusion_queries.Begin(list);
 		if (mesh_indirect) {
 			RecordEmulatedMeshDrawIndirect(buffer, vs_input_info, *mesh_compute, pipeline, emit.indirect.count * mesh_chunks);
 		} else {
 			RecordEmulatedMeshDraw(buffer, vs_input_info, *mesh_compute, pipeline, draw_data, mesh_groups, draw.instance_count);
 		}
+		occlusion_queries.End(list, occlusion_query);
 		if (writes_memory) {
 			buffer.GlobalMemoryBarrier();
 		}
@@ -1432,6 +1435,10 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 	auto&      trace = D3D12::GetGpuTrace();
 	const auto slot  = trace.Begin(list, &pipeline.trace);
 	list->SetPipelineState(pipeline.pipeline);
+	const int32_t occlusion_query = occlusion_queries.Begin(list);
+	if (mesh && indirect_signature != nullptr) {
+		list->ExecuteIndirect(indirect_signature, emit.indirect.count, indirect_buffer->Resource(), indirect_offset, nullptr, 0);
+	} else if (mesh) {
 		buffer.MeshHandle()->DispatchMesh(mesh_groups, draw.instance_count, 1);
 	} else if (tessellation) {
 		// The domain draw: the TES reads its domain point and its patch's record.
@@ -1471,6 +1478,7 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 			record();
 		}
 	}
+	occlusion_queries.End(list, occlusion_query);
 	trace.End(list, slot);
 	Common::DebugCounters::Add(Common::DebugCounters::Counter::Draws);
 	Common::DebugCounters::Add(Common::DebugCounters::Counter::DrawInstances, draw.instance_count);

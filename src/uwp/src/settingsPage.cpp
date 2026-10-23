@@ -212,6 +212,21 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		SaveSettings(state->settings);
 		ShowUserData(state);
 	AddSwitch(
+	    testing, explanation, L"Guest clock at PS5 speed", settings.guest_tsc,
+	    [state, save](bool on) {
+		    state->settings.guest_tsc = on;
+		    save();
+	    },
+	    {L"Runs the games' CPU time stamp counter at the PS5's 1.6 GHz.", L"Experimental. For games that run too fast."});
+	AddSwitch(
+	    testing, explanation, L"Occlusion queries", settings.occlusion_queries,
+	    [state, save](bool on) {
+		    state->settings.occlusion_queries = on;
+		    save();
+	    },
+	    {L"Counts on the GPU what games ask to check for visibility, so hidden lights and objects stay hidden.",
+	     L"When off, games are told that everything is visible. On costs some performance."});
+	AddSwitch(
 	    testing, explanation, L"Tessellation", settings.tessellation,
 	    [state, save](bool on) {
 		    state->settings.tessellation = on;

@@ -65,6 +65,10 @@ struct AppSettings {
 	// (Config::AnisotropicFiltering; on).
 	uint32_t texture_lod_bias      = 0;
 	bool     anisotropic_filtering = true;
+	bool pro_mode  = false;
+	bool guest_tsc = false;
+	// The settings page, Testing: upstream's --occlusion-queries (Config::occlusion_queries_enabled). Off.
+	bool occlusion_queries = false;
 	// The settings page, Testing: upstream's --tessellation (Config::tessellation_enabled). Off, as upstream: patch draws are skipped.
 	bool tessellation = false;
 	bool gpu_memory_savings   = true;
