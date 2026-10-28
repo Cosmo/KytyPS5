@@ -305,6 +305,10 @@ winrt::fire_and_forget ShowLaunchBackdrop(xaml::Controls::Image image, std::file
 }
 
 
+// Sets up the game menu and the overlay of the page of `game`.
+void SetUpGameMenu(xaml::Controls::Grid const& page, GameEntry const& game, winrt::hstring const& title) {
+	auto trophies_view = page.FindName(L"MenuTrophies").as<xaml::Controls::Grid>();
+
 	// The overlay goes under the menu, over the launch screen: its log shows the start too.
 	uint32_t menu_index = 0;
 	page.Children().IndexOf(menu, menu_index);
@@ -315,9 +319,18 @@ winrt::fire_and_forget ShowLaunchBackdrop(xaml::Controls::Image image, std::file
 		SetOverlayShown(shown);
 	};
 
+		const auto shown_if = [](bool shown) { return shown ? xaml::Visibility::Visible : xaml::Visibility::Collapsed; };
+		list.Visibility(shown_if(view == MenuView::Entries));
+		trophies_view.Visibility(shown_if(view == MenuView::Trophies));
+	// The running game's trophies, read anew each time so that the ones earned in this session show.
+		set_view(MenuView::Trophies);
+	};
+		set_view(MenuView::Entries);
+		FocusControl(items.ContainerFromIndex(from));
 
 		menu.Visibility(open ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
 		if (open) {
+			set_view(MenuView::Entries);
 			menu.UpdateLayout();
 		}
 	};
@@ -336,6 +349,10 @@ winrt::fire_and_forget ShowLaunchBackdrop(xaml::Controls::Image image, std::file
 			show(false);
 			return;
 		}
+		if (is(trophies)) {
+			open_trophies();
+			return;
+		}
 			return;
 		}
 		items.IsEnabled(false);
@@ -343,9 +360,14 @@ winrt::fire_and_forget ShowLaunchBackdrop(xaml::Controls::Image image, std::file
 		EmulatorHost::Get().QuitToLibrary();
 	});
 
+	// B (or Escape) goes back from Settings or Trophies to the entries and closes the menu from there; View + Menu (or Escape) opens it.
+	// View + Menu with both triggers pulled (or F3) shows or hides the overlay.
+	menu.KeyDown([show, in_subview, close_subview](auto const&, xaml::Input::KeyRoutedEventArgs const& args) {
 		if (args.Key() == winrt::Windows::System::VirtualKey::GamepadB ||
 		    args.Key() == winrt::Windows::System::VirtualKey::Escape) {
 			args.Handled(true);
+			if (in_subview()) {
+				close_subview();
 		}
 	});
 	winrt::Windows::UI::Core::CoreWindow::GetForCurrentThread().KeyDown(
@@ -375,6 +397,7 @@ xaml::UIElement CreateEmulatorPage(std::filesystem::path game) {
 	auto page = xaml::Markup::XamlReader::Load(GameMarkup).as<xaml::Controls::Grid>();
 	const auto entry = ReadGame(game);
 	const auto title = winrt::to_hstring(entry.name);
+	SetUpGameMenu(page, entry, title);
 	// Trophies the game unlocks show as system notifications, made on the UI thread from a copy of the name; selecting one opens the trophy.
 	Libs::Graphics::SetTrophyUnlockHandler(
 	    [dispatcher = page.Dispatcher(), title_id = entry.title_id](std::string_view name, int32_t /*grade*/, std::span<const std::byte> /*icon_png*/) {
