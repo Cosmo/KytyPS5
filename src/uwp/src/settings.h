@@ -46,8 +46,10 @@ struct AppSettings {
 	bool                               game_output      = false; // the game's printf in the log
 	bool                               d3d12_selftest   = false; // translate and sign built-in shaders at start (not on the settings page)
 	// The overlay's size: 0 small, 1 medium, 2 large (OverlaySizes in overlay.cpp).
+	uint32_t overlay_size = 0;
 	// How many of the log's last lines the overlay shows: 2 to 20 (OverlayLogLines in overlay.cpp).
 	uint32_t overlay_log_lines = 20;
+	bool overlay_log         = false;
 	// The settings page, Controller (ControllerOptions in input.h): the games' adaptive trigger effects rumble the triggers' motors. On.
 	bool impulse_triggers = true;
 	// The settings page, Controller: the DualSense's haptic feedback as gentle rumble. On.

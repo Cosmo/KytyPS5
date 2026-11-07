@@ -12,6 +12,7 @@
 #include "input.h"
 #include "graphics/host_gpu/d3d12/renderContext.h"
 #include "graphics/host_gpu/d3d12/windowContext.h"
+#include "graphics/host_gpu/workCounters.h"
 #include "graphics/presentation/presenter.h"
 #include "kernel/memory.h"
 #include "log.h"
@@ -124,9 +125,22 @@ FrameResolutions CurrentFrameResolutions() {
 	        sizes.display_width, sizes.display_height, Libs::Graphics::FrameResolution::Fsr1Used(), sizes.fsr};
 }
 
+MemoryTotals CurrentMemoryTotals() {
+	const auto   guest = Libs::LibKernel::Memory::GetGuestMemoryTotals();
+	MemoryTotals totals {.game         = guest.resident,
+	                     .swapped      = guest.swapped,
+	                     .swapped_out  = guest.swapped_out,
+	                     .swapped_in   = guest.swapped_in,
 	                     .pool_bytes   = guest.pool_bytes,
 	                     .pool_hits    = guest.pool_hits,
 	                     .pool_misses  = guest.pool_misses,
+	                     .swap_wait_ns = guest.swap_wait_ns,
+	                     .pager        = guest.pager};
+	if (const auto* window = Libs::Graphics::g_window.get(); window != nullptr && window->graphic_ctx.CanReportMemoryUsage()) {
+	}
+	return totals;
+}
+
 // The shaders and pipelines the renderer has made so far (the overlay shows them); none before the game's renderer exists.
 std::optional<ShaderStatistics> CurrentShaderStatistics() {
 	const auto* window = Libs::Graphics::g_window.get();
@@ -137,10 +151,15 @@ std::optional<ShaderStatistics> CurrentShaderStatistics() {
 	ShaderStatistics statistics;
 	statistics.drawing_shaders  = counts.drawing_shaders;
 	statistics.compute_shaders  = counts.compute_shaders;
+	statistics.new_shaders      = counts.new_shaders;
 	statistics.pipelines        = counts.graphics_pipelines + counts.compute_pipelines;
 	statistics.cached_pipelines = counts.cached_pipelines;
 	statistics.saved_pipelines  = counts.saved_pipelines;
 	return statistics;
+}
+
+WorkTotals CurrentWorkTotals() {
+	const auto& counters = Libs::Graphics::GetWorkCounters();
 }
 
 } // namespace Kyty::Uwp

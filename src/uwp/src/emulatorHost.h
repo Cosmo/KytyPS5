@@ -29,7 +29,9 @@ namespace Kyty::Uwp {
 struct ShaderStatistics {
 	uint64_t drawing_shaders  = 0; // vertex, pixel and the other drawing stages
 	uint64_t compute_shaders  = 0;
+	uint64_t new_shaders      = 0; // translated in this run, not taken from the cache an earlier run saved
 	uint64_t pipelines        = 0;
+	uint64_t cached_pipelines = 0; // of `pipelines`, made from that cache
 	uint64_t saved_pipelines  = 0; // in the cache file
 };
 // The shaders and pipelines the emulator has made so far (window.cpp); none before the game's
@@ -39,14 +41,41 @@ struct ShaderStatistics {
 // The size of the picture the game flipped last (output) and of the largest viewport it drew its scene into for it (render; 0 without a
 // scene) (window.cpp, Libs::Graphics::FrameResolution); all 0 before the first flip.
 struct FrameResolutions {
+	uint32_t output_width   = 0;
+	uint32_t output_height  = 0;
+	uint32_t render_width   = 0;
+	uint32_t render_height  = 0;
+	uint32_t display_width  = 0; // the picture on the screen (the presenter's swap chain)
+	uint32_t display_height = 0;
 	bool     fsr1           = false; // the picture was scaled up with FSR 1
 	bool     fsr            = false; // the picture was upscaled by FSR as the game's PSSR upscaler
 };
 [[nodiscard]] FrameResolutions CurrentFrameResolutions();
 
+// The parts of the app's memory the overlay shows (window.cpp), in bytes: the game's memory in RAM, the part of it in the pager's swap file, the
+// swap file's bytes written and read back and the time the game waited for them since the start (0 and `pager` false without the pager), and the GPU's
+// memory (0 before the game's renderer exists).
+struct MemoryTotals {
+	uint64_t game         = 0;
+	uint64_t swapped      = 0;
+	uint64_t swapped_out  = 0;
+	uint64_t swapped_in   = 0;
 	uint64_t pool_bytes   = 0; // the compressed pool in RAM, and the reads it and the file served
 	uint64_t pool_hits    = 0;
 	uint64_t pool_misses  = 0;
+	uint64_t swap_wait_ns = 0;
+	bool     pager        = false;
+	uint64_t gpu          = 0;
+};
+[[nodiscard]] MemoryTotals CurrentMemoryTotals();
+
+struct WorkTotals {
+	uint64_t    skipped_draws = 0;
+	const char* skip_reason   = nullptr;
+	uint64_t    gpu_ns        = 0;
+};
+[[nodiscard]] WorkTotals CurrentWorkTotals();
+
 // Runs the emulator on its own thread inside the app. The XAML page (UI thread) provides the panel
 // frames are presented to and reports its size; the emulator's window (window.cpp) presents to it
 // and waits here until the app asks it to stop.
@@ -93,6 +122,8 @@ public:
 	// Any thread: the times between the last presented frames, in milliseconds, oldest first; at
 	// most `count` of them.
 	[[nodiscard]] std::vector<double> RecentFrameTimes(size_t count) const;
+	// Any thread: the frames presented since the start.
+	[[nodiscard]] uint64_t FramesPresented() const;
 	// Any thread: goes up when the emulator's log starts anew.
 	[[nodiscard]] uint32_t LogGeneration() const { return m_log_generation.load(); }
 	// Any thread: the emulator's log, kyty-emulator.txt in the logs and dumps folder (LocalState before a game started).

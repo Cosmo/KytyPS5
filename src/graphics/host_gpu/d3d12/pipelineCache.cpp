@@ -1360,6 +1360,7 @@ const PipelineCache::Shader* PipelineCache::Translate(const CompiledProgram& pro
 		shader->stage = stage;
 		shader->dxil  = m_compiler.Compile(*program.spirv, stage, program.id, false, {},
 		                                   &shader->from_cache);
+		m_new_shaders += shader->from_cache ? 0 : 1;
 		Log::WriteToConsoleAndLog(fmt::format(
 		    "D3D12 shader {}: stage={} SPIR-V={} bytes DXIL={} bytes\n", program.id,
 		    static_cast<int>(stage), program.spirv->size() * sizeof(uint32_t),
@@ -1764,6 +1765,7 @@ const PipelineCache::LinkedPrograms& PipelineCache::Link(const GraphicsPrograms&
 	}
 	auto& linked  = found->second;
 	auto  dxil    = m_compiler.CompileLinked(stages, vertex.id ^ (pixel.id * 31), &linked.from_cache);
+	m_new_shaders += linked.from_cache ? 0 : dxil.size();
 	linked.vertex = std::move(dxil[0]);
 	if (geometry_stage != GeometryStage::None) {
 		linked.geometry = std::move(dxil[1]);
@@ -2162,6 +2164,7 @@ PipelineCache::Statistics PipelineCache::GetStatistics() const {
 		m_statistics = {m_shaders.size(), m_compute_pipelines.size(), m_graphics_pipelines.size(),
 		                m_root_signatures.size(), m_loaded_pipelines, m_cached_pipelines,
 		                m_saved_pipelines};
+		m_statistics.new_shaders = m_new_shaders;
 		const auto programs = m_programs.GetProgramCounts();
 		for (size_t stage = 0; stage < programs.size(); stage++) {
 			(stage == static_cast<size_t>(ShaderType::Compute) ? m_statistics.compute_shaders

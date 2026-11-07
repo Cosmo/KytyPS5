@@ -1,6 +1,7 @@
 #include "overlay.h"
 
 #include "emulatorHost.h"
+#include "fileAccess.h"
 #include "input.h"
 #include "settings.h"
 
@@ -12,6 +13,7 @@
 
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Globalization.NumberFormatting.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Xaml.Documents.h>
 #include <winrt/Windows.UI.Xaml.Markup.h>
@@ -24,7 +26,9 @@
 #include <cmath>
 #include <cstdio>
 #include <deque>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -40,6 +44,10 @@ constexpr size_t GRAPH_FRAMES    = 120;
 constexpr double GRAPH_MAX_MS = 50.0;
 // The log lines kept; the settings choose how many of them show (overlay_log_lines, at least 2).
 constexpr size_t LOG_LINES    = 20;
+// The rates and the values per frame are over at least this many seconds.
+constexpr double RATE_SECONDS = 1.0;
+// The rows of the swap file in the statistics (OverlayMarkup): its group and its row in Waiting, and the gap above the group.
+        <TextBlock Typography.NumeralAlignment="Tabular" x:Name="NoticeTitle" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
 
 constexpr wchar_t OverlayMarkup[] = LR"xaml(
 <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -56,6 +64,7 @@ constexpr wchar_t OverlayMarkup[] = LR"xaml(
 
           Background="{StaticResource PanelBrush}">
     <StackPanel Spacing="6">
+        <TextBlock Typography.NumeralAlignment="Tabular" x:Name="Game" Style="{StaticResource BodyTextBlockStyle}" FontWeight="SemiBold"
                    TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
         <TextBlock x:Name="RunTime" Style="{StaticResource CaptionTextBlockStyle}"
                    Typography.NumeralAlignment="Tabular"
@@ -71,7 +80,13 @@ constexpr wchar_t OverlayMarkup[] = LR"xaml(
         <Line x:Name="Budget" Stroke="#40FFFFFF" StrokeThickness="1" StrokeDashArray="3,3" />
         <Polyline x:Name="Frames" Stroke="#7CC24D" StrokeThickness="1.5" />
       </Grid>
+      <!-- Groups, labels, values; a gap between the groups. The rates and the values per frame are over the last second. -->
+      <Grid x:Name="Statistics" ColumnSpacing="12">
         <Grid.Resources>
+          <Style TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
+            <Setter Property="TextWrapping" Value="NoWrap" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+          </Style>
         </Grid.Resources>
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto" />
@@ -82,8 +97,6 @@ constexpr wchar_t OverlayMarkup[] = LR"xaml(
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
-          <RowDefinition Height="8" />
-          <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
           <RowDefinition Height="8" />
           <RowDefinition Height="Auto" />
@@ -91,20 +104,55 @@ constexpr wchar_t OverlayMarkup[] = LR"xaml(
           <RowDefinition Height="Auto" />
           <RowDefinition Height="8" />
           <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="8" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="8" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="8" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="8" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="8" />
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
+        <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="0" Text="Frame" Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}" />
         <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="5" Text="Resolution" Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}" />
         <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="9" Text="System" Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}" />
+        <!-- Draws made per frame; draws skipped per frame as not supported here (with the last reason); the GPU's time per frame. -->
+        <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="0" Grid.Column="1" Text="Draws" />
+        <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="1" Grid.Column="1" Text="Skipped" />
+        <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="2" Grid.Column="1" Text="GPU time" />
         <!-- Frames made by FSR frame generation per second, and the game's own; shown while its switch is on. -->
         <TextBlock Typography.NumeralAlignment="Tabular" x:Name="GeneratedLabel" Grid.Row="3" Grid.Column="1" Text="Generated" Visibility="Collapsed" />
+        <!-- Internal: the largest viewport the game draws its scene into; Scaled: the picture it hands over each frame, after its own upscaling;
+             Display: what the app shows on the screen (the TV's resolution on the Xbox, the window's size on a PC). -->
         <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="5" Grid.Column="1" Text="Internal" />
         <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="6" Grid.Column="1" Text="Scaled" />
         <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="7" Grid.Column="1" Text="Display" />
         <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="9" Grid.Column="1" Text="CPU" />
         <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="10" Grid.Column="1" Text="Disk" />
+        <!-- RAM in use and its parts: the game's memory in RAM, the GPU's memory (in RAM on the Xbox, on the graphics card on a PC) and the rest (the
+             emulator and the app). -->
         <!-- The game's memory in the swap file (not in RAM), the compressed pool in RAM in front of it (its size and the share of reads it
              served; - without one), and what was written to the file and read back from it. -->
+        <!-- The game's shaders so far, and the shaders translated in this run (not taken from the cache an earlier run saved). -->
+        <!-- The pipelines this run made, those of them not made from the cache, and the cache file's. -->
+        <!-- The time per second the work stood still for compiling shaders and making pipelines, and for the swap file. -->
+        <TextBlock Typography.NumeralAlignment="Tabular" x:Name="Draws" Grid.Row="0" Grid.Column="2" />
+        <TextBlock Typography.NumeralAlignment="Tabular" x:Name="Skipped" Grid.Row="1" Grid.Column="2" />
+        <TextBlock Typography.NumeralAlignment="Tabular" x:Name="GpuTime" Grid.Row="2" Grid.Column="2" />
         <TextBlock Typography.NumeralAlignment="Tabular" x:Name="Generated" Grid.Row="3" Grid.Column="2" Visibility="Collapsed" />
         <TextBlock Typography.NumeralAlignment="Tabular" x:Name="RenderResolution" Grid.Row="5" Grid.Column="2" />
         <TextBlock Typography.NumeralAlignment="Tabular" x:Name="OutputResolution" Grid.Row="6" Grid.Column="2" />
@@ -112,11 +160,18 @@ constexpr wchar_t OverlayMarkup[] = LR"xaml(
         <TextBlock Typography.NumeralAlignment="Tabular" x:Name="Cpu" Grid.Row="9" Grid.Column="2" />
         <TextBlock Typography.NumeralAlignment="Tabular" x:Name="Disk" Grid.Row="10" Grid.Column="2" />
       </Grid>
+        <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="0" Text="GPU time" />
+        <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="1" Text="RAM" />
+        <TextBlock Typography.NumeralAlignment="Tabular" x:Name="CompactSwapLabel" Grid.Row="2" Text="Swap file" />
+        <TextBlock Typography.NumeralAlignment="Tabular" x:Name="CompactGpuTime" Grid.Row="0" Grid.Column="1" />
+        <TextBlock Typography.NumeralAlignment="Tabular" x:Name="CompactMemory" Grid.Row="1" Grid.Column="1" />
+        <TextBlock Typography.NumeralAlignment="Tabular" x:Name="CompactSwap" Grid.Row="2" Grid.Column="1" />
     </StackPanel>
   </Border>
 
           Background="{StaticResource PanelBrush}">
     <StackPanel Spacing="4">
+      <TextBlock Typography.NumeralAlignment="Tabular" Text="Controllers" Style="{StaticResource CaptionTextBlockStyle}"
                  Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}" />
       <!-- One row per controller: its number, the controller symbol and its name, each in a column. -->
       <Grid x:Name="Controllers" ColumnSpacing="8" RowSpacing="2">
@@ -130,6 +185,7 @@ constexpr wchar_t OverlayMarkup[] = LR"xaml(
     </StackPanel>
   </Border>
 
+    <TextBlock Typography.NumeralAlignment="Tabular" x:Name="Log" FontFamily="Consolas" FontSize="12" LineHeight="16" TextWrapping="NoWrap"
                TextTrimming="CharacterEllipsis" Foreground="#D8DCE3" />
   </Border>
 </Grid>)xaml";
@@ -253,7 +309,75 @@ private:
 	bool                    m_skip_partial_line = false;
 };
 
+// The marks of the user's region for numbers: what separates thousands (0: nothing) and the decimal point, as the system formats them.
+struct NumberMarks {
+	wchar_t group   = 0;
+	wchar_t decimal = L'.';
+};
+
+const NumberMarks& RegionNumberMarks() {
+	static const NumberMarks marks = [] {
+		NumberMarks                                                    found;
+		winrt::Windows::Globalization::NumberFormatting::DecimalFormatter formatter;
+		formatter.NumeralSystem(L"Latn");
+		formatter.IsGrouped(true);
+		formatter.FractionDigits(1);
+		const std::wstring text(formatter.FormatDouble(1000.5));
+		const auto         digit = [](wchar_t c) { return c >= L'0' && c <= L'9'; };
+		const auto         first = std::find_if_not(text.begin(), text.end(), digit); // "1" then a mark
+		const auto         last  = std::find_if_not(text.rbegin(), text.rend(), digit); // "5" then a mark
+		if (last != text.rend()) {
+			found.decimal = *last;
+		}
+		if (first != text.end() && first != last.base() - 1) {
+			found.group = *first;
+		}
+		return found;
+	}();
+	return marks;
+}
+
+// The numbers of a text in the region's marks: 12345.6 becomes 12,345.6 or 12.345,6.
+std::wstring RegionNumbers(const std::wstring& text) {
+	const auto&  marks = RegionNumberMarks();
+	const auto   digit = [](wchar_t c) { return c >= L'0' && c <= L'9'; };
+	std::wstring result;
+	result.reserve(text.size() + 4);
+	for (size_t i = 0; i < text.size();) {
+		if (!digit(text[i])) {
+			result += text[i++];
+			continue;
+		}
+		size_t end = i;
+		while (end < text.size() && digit(text[end])) {
+			end++;
+		}
+		for (size_t c = i; c < end; c++) {
+			result += text[c];
+			const auto left = end - c - 1;
+			if (marks.group != 0 && left != 0 && left % 3 == 0) {
+				result += marks.group;
+			}
+		}
+		i = end;
+		if (i + 1 < text.size() && text[i] == L'.' && digit(text[i + 1])) {
+			result += marks.decimal;
+			i++;
+			while (i < text.size() && digit(text[i])) {
+				result += text[i++];
+			}
+		}
+	}
+	return result;
+}
+
+template <typename Number>
+std::wstring Count(Number value) {
+	return RegionNumbers(std::to_wstring(value));
+}
+
 std::wstring Megabytes(uint64_t bytes) {
+	return Count((bytes + (1u << 19)) >> 20) + L" MB";
 }
 
 // "M:SS", or "H:MM:SS" after an hour.
@@ -280,6 +404,8 @@ constexpr std::array<double, 3> OverlaySizes {0.6, 0.8, 1.0};
 	       {L"DCC/CMASK GPU checks", STAT_COLOR_CHECKS}, {L"GPU time", STAT_GPU_TIME}, {L"Skipped draws", STAT_SKIPPED},
 	     {L"Swap file", {{L"Size", STAT_SWAP_SIZE}, {L"Pool", STAT_SWAP_POOL}, {L"Out / in", STAT_SWAP_TRAFFIC}, {L"Waits", STAT_SWAP_WAIT}}},
 	return stat == STAT_SWAP_SIZE || stat == STAT_SWAP_POOL || stat == STAT_SWAP_TRAFFIC || stat == STAT_SWAP_WAIT;
+	return RegionNumbers(text);
+	return RegionNumbers(text);
 // The compressed swap pool: its size (as `size`) and the share of reads it served so far; - without one.
 std::wstring SwapPoolText(const MemoryTotals& totals, std::wstring size) {
 	const auto reads = totals.pool_hits + totals.pool_misses;
@@ -299,16 +425,33 @@ struct GameOverlay::State {
 	xaml::Controls::Grid       graph {nullptr};
 	xaml::Shapes::Line         budget {nullptr};
 	xaml::Shapes::Polyline     frames {nullptr};
+	xaml::Controls::Grid       statistics {nullptr};
+	xaml::Controls::TextBlock  draws {nullptr};
+	xaml::Controls::TextBlock  skipped {nullptr};
+	xaml::Controls::TextBlock  gpu_time {nullptr};
 	xaml::Controls::TextBlock  generated_label {nullptr};
 	xaml::Controls::TextBlock  generated {nullptr};
 	xaml::Controls::TextBlock  output_resolution {nullptr};
 	xaml::Controls::TextBlock  render_resolution {nullptr};
+	xaml::Controls::TextBlock  display_resolution {nullptr};
+	xaml::Controls::TextBlock  cpu {nullptr};
+	xaml::Controls::TextBlock  disk {nullptr};
 	xaml::Controls::TextBlock  memory {nullptr};
+	xaml::Controls::TextBlock  game_memory {nullptr};
+	xaml::Controls::TextBlock  gpu_memory {nullptr};
+	xaml::Controls::TextBlock  other_memory {nullptr};
+	xaml::Controls::TextBlock  swapped_memory {nullptr};
 	xaml::Controls::TextBlock  swap_pool {nullptr};
+	xaml::Controls::TextBlock  swap_out {nullptr};
+	xaml::Controls::TextBlock  swap_in {nullptr};
 	xaml::Controls::TextBlock  drawing_shaders {nullptr};
 	xaml::Controls::TextBlock  compute_shaders {nullptr};
+	xaml::Controls::TextBlock  new_shaders {nullptr};
 	xaml::Controls::TextBlock  pipelines {nullptr};
+	xaml::Controls::TextBlock  new_pipelines {nullptr};
 	xaml::Controls::TextBlock  saved_pipelines {nullptr};
+	xaml::Controls::TextBlock  compile_wait {nullptr};
+	xaml::Controls::TextBlock  swap_wait {nullptr};
 	xaml::Controls::Grid       controllers {nullptr};
 	xaml::Controls::TextBlock  log {nullptr};
 	size_t                     log_lines = LOG_LINES;
@@ -318,9 +461,20 @@ struct GameOverlay::State {
 	// The process's CPU time (100 ns units) and the time, at the last update.
 	uint64_t                              cpu_time = 0;
 	std::chrono::steady_clock::time_point cpu_time_at;
+	// The totals at the start of the second the rates and the values per frame are over.
+	struct Sample {
+		std::chrono::steady_clock::time_point time;
+		uint64_t                              frames = 0;
+		WorkTotals                            work;
+		MemoryTotals                          memory;
 		uint64_t                              generated = 0; // frames made by FSR frame generation and shown, so far
+	};
+	std::optional<Sample> sample;
+	bool                  swap_shown = true;
 
 	void Update();
+	void UpdateRates(const MemoryTotals& totals);
+	void ShowSwapFile(bool shown);
 };
 
 void GameOverlay::State::Update() {
@@ -343,7 +497,17 @@ void GameOverlay::State::Update() {
 	memory.Text(Megabytes(used) +
 	            (limit < (uint64_t {64} << 30) ? L" of " + Megabytes(limit) : std::wstring()));
 
+	// Its parts. The GPU's memory is part of RAM on the Xbox; on a PC it is on the graphics card, so the rest is RAM minus the game's memory there.
+	game_memory.Text(Megabytes(totals.game));
+	gpu_memory.Text(Megabytes(totals.gpu) + (IsXbox() ? std::wstring() : std::wstring(L" (graphics card)")));
+	const uint64_t parts = totals.game + (IsXbox() ? totals.gpu : 0);
+	other_memory.Text(Megabytes(used > parts ? used - parts : 0));
+	// The swap file, where there is one (the pager: by default on the Xbox only).
+	ShowSwapFile(totals.pager);
+	swapped_memory.Text(Megabytes(totals.swapped));
 	swap_pool.Text(SwapPoolText(totals, Megabytes(totals.pool_bytes)));
+	UpdateRates(totals);
+
 	// CPU: the process's share of all processor cores since the last update.
 	FILETIME created {}, exited {}, kernel {}, user {};
 	if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user) != 0) {
@@ -363,8 +527,14 @@ void GameOverlay::State::Update() {
 		cpu_time_at = now;
 	}
 
+		drawing_shaders.Text(Count(statistics->drawing_shaders));
+		compute_shaders.Text(Count(statistics->compute_shaders));
+		new_shaders.Text(Count(statistics->new_shaders));
 		// Pipelines the game used, and the ones built ahead for it.
 		const auto ready = Common::PipelinePrewarm::Detail::built.load();
+		pipelines.Text(Count(statistics->pipelines) + (ready != 0 ? L" (" + Count(ready) + L" ready)" : std::wstring()));
+		new_pipelines.Text(Count(statistics->pipelines - std::min(statistics->cached_pipelines, statistics->pipelines)));
+		saved_pipelines.Text(Count(statistics->saved_pipelines));
 	}
 
 // One row per connected controller, by player (ConnectedControllers): its player, the controller symbol, its name and, with a headset, the
@@ -416,8 +586,45 @@ void GameOverlay::State::Update() {
 	}
 }
 
+// The rates and the values per frame, over the last second (they stay until the next second is over).
+void GameOverlay::State::UpdateRates(const MemoryTotals& totals) {
 	const Sample current {std::chrono::steady_clock::now(), EmulatorHost::Get().FramesPresented(), CurrentWorkTotals(), totals,
 	                      Libs::Graphics::FrameResolution::GeneratedFrames()};
+	if (!sample) {
+		sample = current;
+		return;
+	}
+	const double seconds = std::chrono::duration<double>(current.time - sample->time).count();
+	if (seconds < RATE_SECONDS) {
+		return;
+	}
+	const auto& before        = *sample;
+	const auto  delta         = [](uint64_t now, uint64_t then) { return now > then ? now - then : 0; };
+	const auto  mb_per_second = [seconds](uint64_t bytes) {
+		return Count(std::lround(static_cast<double>(bytes) / 1048576.0 / seconds)) + L" MB/s";
+	};
+	const auto ms_per_second = [seconds](uint64_t ns) { return Count(std::lround(static_cast<double>(ns) / 1e6 / seconds)) + L" ms/s"; };
+
+	// Per frame: none when no frame came in that second (the game loads, or waits).
+	const uint64_t frames = delta(current.frames, before.frames);
+	if (frames == 0) {
+		draws.Text(L"–");
+		skipped.Text(L"–");
+		gpu_time.Text(L"–");
+	} else {
+		const auto per_frame = [frames](uint64_t value) { return static_cast<double>(value) / static_cast<double>(frames); };
+		draws.Text(Count(std::lround(per_frame(counted(Counter::Draws)))));
+		const uint64_t skips = delta(current.work.skipped_draws, before.work.skipped_draws);
+		std::wstring   skip_text = skips == 0 ? L"0" : per_frame(skips) < 0.5 ? L"<1" : Count(std::lround(per_frame(skips)));
+		if (skips != 0 && current.work.skip_reason != nullptr) {
+			const std::string_view reason = current.work.skip_reason;
+			skip_text += L"  (" + std::wstring(reason.begin(), reason.end()) + L")";
+		}
+		skipped.Text(skip_text);
+		wchar_t text[32];
+		swprintf_s(text, L"%.1f ms", per_frame(delta(current.work.gpu_ns, before.work.gpu_ns)) / 1e6);
+		gpu_time.Text(RegionNumbers(text));
+	}
 	// FSR frame generation's frames per second, with the game's own (all frames shown less the made ones), while its switch is on.
 	const bool generation = Config::FsrFrameGenerationEnabled();
 	generated_label.Visibility(VisibleIf(generation));
@@ -431,10 +638,32 @@ void GameOverlay::State::Update() {
 			generated.Text(Count(per_second(made)) + L" fps  (game " + Count(per_second(delta(frames, made))) + L")");
 		}
 	}
+	swap_out.Text(mb_per_second(delta(totals.swapped_out, before.memory.swapped_out)));
+	swap_in.Text(mb_per_second(delta(totals.swapped_in, before.memory.swapped_in)));
+	swap_wait.Text(ms_per_second(delta(totals.swap_wait_ns, before.memory.swap_wait_ns)));
+	sample = current;
+}
+
+// The swap file's group and its row in Waiting, shown only where there is a swap file.
+void GameOverlay::State::ShowSwapFile(bool shown) {
+	if (shown == swap_shown) {
+		return;
+	}
+	swap_shown            = shown;
+	const auto visibility = shown ? xaml::Visibility::Visible : xaml::Visibility::Collapsed;
+	for (const auto& child: statistics.Children()) {
+		const auto row = xaml::Controls::Grid::GetRow(child.as<xaml::FrameworkElement>());
+		if (std::find(SWAP_ROWS.begin(), SWAP_ROWS.end(), row) != SWAP_ROWS.end()) {
+			child.Visibility(visibility);
+		}
+	}
+	statistics.RowDefinitions().GetAt(SWAP_GAP_ROW).Height(xaml::GridLengthHelper::FromPixels(shown ? 8.0 : 0.0));
 	Set(STAT_SWAP_POOL, SwapPoolText(totals, Bytes(totals.pool_bytes)));
 	Set(STAT_COLOR_READBACKS, Formatted(L"%.0f ms/s  (%.0f/s)", rate(Counter::ColorMetadataReadbackNs) / 1e6,
 	                                    rate(Counter::ColorMetadataReadbacks)));
 	Set(STAT_COLOR_CHECKS, Formatted(L"%.0f/s", rate(Counter::ColorMetadataChecks)));
+}
+
 GameOverlay::GameOverlay(xaml::Controls::Grid const& page, uint32_t index,
                          winrt::hstring const& game_name)
     : m_state(std::make_shared<State>()) {
@@ -448,11 +677,33 @@ GameOverlay::GameOverlay(xaml::Controls::Grid const& page, uint32_t index,
 	state.graph            = find(L"Graph").as<xaml::Controls::Grid>();
 	state.budget           = find(L"Budget").as<xaml::Shapes::Line>();
 	state.frames           = find(L"Frames").as<xaml::Shapes::Polyline>();
+	state.statistics        = find(L"Statistics").as<xaml::Controls::Grid>();
+	state.draws             = find(L"Draws").as<xaml::Controls::TextBlock>();
+	state.skipped           = find(L"Skipped").as<xaml::Controls::TextBlock>();
+	state.gpu_time          = find(L"GpuTime").as<xaml::Controls::TextBlock>();
 	state.generated_label   = find(L"GeneratedLabel").as<xaml::Controls::TextBlock>();
 	state.generated         = find(L"Generated").as<xaml::Controls::TextBlock>();
 	state.output_resolution = find(L"OutputResolution").as<xaml::Controls::TextBlock>();
 	state.render_resolution = find(L"RenderResolution").as<xaml::Controls::TextBlock>();
+	state.display_resolution = find(L"DisplayResolution").as<xaml::Controls::TextBlock>();
+	state.cpu               = find(L"Cpu").as<xaml::Controls::TextBlock>();
+	state.disk              = find(L"Disk").as<xaml::Controls::TextBlock>();
+	state.memory            = find(L"Memory").as<xaml::Controls::TextBlock>();
+	state.game_memory       = find(L"GameMemory").as<xaml::Controls::TextBlock>();
+	state.gpu_memory        = find(L"GpuMemory").as<xaml::Controls::TextBlock>();
+	state.other_memory      = find(L"OtherMemory").as<xaml::Controls::TextBlock>();
+	state.swapped_memory    = find(L"SwappedMemory").as<xaml::Controls::TextBlock>();
 	state.swap_pool         = find(L"SwapPool").as<xaml::Controls::TextBlock>();
+	state.swap_out          = find(L"SwapOut").as<xaml::Controls::TextBlock>();
+	state.swap_in           = find(L"SwapIn").as<xaml::Controls::TextBlock>();
+	state.drawing_shaders   = find(L"DrawingShaders").as<xaml::Controls::TextBlock>();
+	state.compute_shaders   = find(L"ComputeShaders").as<xaml::Controls::TextBlock>();
+	state.new_shaders       = find(L"NewShaders").as<xaml::Controls::TextBlock>();
+	state.pipelines         = find(L"Pipelines").as<xaml::Controls::TextBlock>();
+	state.new_pipelines     = find(L"NewPipelines").as<xaml::Controls::TextBlock>();
+	state.saved_pipelines   = find(L"SavedPipelines").as<xaml::Controls::TextBlock>();
+	state.compile_wait      = find(L"CompileWait").as<xaml::Controls::TextBlock>();
+	state.swap_wait         = find(L"SwapWait").as<xaml::Controls::TextBlock>();
 	state.controllers      = find(L"Controllers").as<xaml::Controls::Grid>();
 	state.log              = find(L"Log").as<xaml::Controls::TextBlock>();
 	page.Children().InsertAt(index, state.root);
@@ -501,6 +752,14 @@ void AddOverlaySettings(xaml::Controls::Panel const& overlay, xaml::Controls::Pa
 		settings->overlay_controllers = on;
 		changed();
 	});
+	// Off, or 2 to 20 lines in steps of 2 (overlay_log and overlay_log_lines; an odd number from the settings file shows as the next even one).
+	{
+		constexpr auto            MAX_LINES = static_cast<uint32_t>(LOG_LINES);
+		std::vector<std::wstring> lines {L"Off"};
+		for (uint32_t count = 2; count <= MAX_LINES; count += 2) {
+			lines.push_back(std::to_wstring(count) + L" lines");
+		}
+		const size_t selected = settings->overlay_log ? (std::clamp<uint32_t>(settings->overlay_log_lines, 2, MAX_LINES) + 1) / 2 : 0;
 		AddChoice(on_screen, explanation, L"Log on screen", std::move(lines), selected, [settings, changed](size_t index) {
 			settings->overlay_log = index != 0;
 			if (index != 0) {
@@ -508,6 +767,7 @@ void AddOverlaySettings(xaml::Controls::Panel const& overlay, xaml::Controls::Pa
 			}
 			changed();
 		});
+	}
 	    on_screen, explanation, L"Compile notice", settings->compile_notice,
 	    {L"Shows a notice while a game waits for its graphics to be prepared, so you know it hasn't frozen."});
 } // namespace Kyty::Uwp

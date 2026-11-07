@@ -19,6 +19,7 @@
 #include "graphics/host_gpu/renderer/debug.h"
 #include "graphics/host_gpu/renderer/depthRenderTarget.h"
 #include "graphics/host_gpu/renderer/renderDraw.h"
+#include "graphics/host_gpu/workCounters.h"
 #include "graphics/shader/recompiler/HostShaderFeatures.h"
 #include "graphics/shader/recompiler/ir/MeshEmulation.h"
 #include "graphics/shader/recompiler/ir/TessEmulation.h"
@@ -155,6 +156,7 @@ uint32_t MeshGroupCount(CommandBuffer& buffer, const DrawCallInfo& draw,
 	if (mesh.primitives_per_group == 0) {
 		static std::atomic_bool unsupported = false;
 		WarnOnce(unsupported, "a mesh draw of this primitive type is not supported; it is skipped");
+		CountSkippedDraw("mesh primitive type");
 		return 0;
 	}
 	const auto primitives = mesh.InputPrimitiveCount(draw.index_count);
@@ -169,6 +171,7 @@ uint32_t MeshGroupCount(CommandBuffer& buffer, const DrawCallInfo& draw,
 	     uint64_t {groups} * draw.instance_count > MaxGroupsPerGrid)) {
 		static std::atomic_bool warned = false;
 		WarnOnce(warned, "mesh draws beyond the host dispatch limits are skipped");
+		CountSkippedDraw("mesh draw size");
 		return 0;
 	}
 	return groups;
@@ -512,6 +515,7 @@ void RenderExecutor::RecordEmulatedMeshDraw(CommandBuffer&                 buffe
 	if (!scratch) {
 		static std::atomic_bool warned = false;
 		WarnOnce(warned, "a mesh group is too big for the compute emulation; its draws are skipped");
+		CountSkippedDraw("mesh group size");
 		return;
 	}
 	EXIT_IF(draw_data.size() != IR::PushData::MeshDrawDwordCount);
@@ -1036,6 +1040,7 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 			return;
 		}
 	}
+	const bool mesh = vs_input_info.stage.module->info.stage == ShaderType::Mesh;
 	// A mesh program the device cannot run as a mesh shader runs as a compute shader whose output a
 	// vertex stage draws (ShaderRecompiler::IR::MeshEmulation).
 	const bool emulated_mesh = mesh && vs_input_info.mesh.compute_emulation;
@@ -1079,6 +1084,7 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 		if (quads && (draw.index_count & 0x3u) != 0) {
 			static std::atomic_bool warned = false;
 			WarnOnce(warned, "a quad list draw with a partial quad is skipped");
+			CountSkippedDraw("partial quads");
 			return;
 		}
 		const bool restart_16 = index_source.host_data != nullptr ||
@@ -1232,13 +1238,16 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 		FrameDump::LogDraw(DescribeDraw(m_context.GetGraphics(), buffer, draw, state, m_targets, topology, primitive_restart_enable, mesh, emulated_mesh, pipeline, bindings.vertex[0],
 	if (pipeline.pipeline == nullptr) {
 		// Could not be made (reported where it failed): this draw is skipped.
+		CountSkippedDraw("pipeline failed");
 		m_read_only_depth = {};
 		return;
 	}
 	const PipelineCache::Pipeline* mesh_compute = nullptr;
 	if (emulated_mesh) {
 		mesh_compute = &m_context.GetPipelineCache().GetMeshComputePipeline(vs_input_info,
+		                                                                    *vs_input_info.stage.module);
 		if (mesh_compute->pipeline == nullptr) {
+			CountSkippedDraw("pipeline failed");
 			m_read_only_depth = {};
 			return;
 		}
@@ -1259,6 +1268,7 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 	                                          m_targets.depth, read_only_depth);
 	if (targets.unrenderable) {
 		log_skip("a color target's format cannot be rendered to on this device");
+		CountSkippedDraw("target format");
 		m_read_only_depth = {};
 		return;
 	}

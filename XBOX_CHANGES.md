@@ -170,3 +170,9 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | UWP app: upstream's options | The desktop launcher's options that apply on the Xbox, with upstream's defaults: Skip intro logos, the refresh rate games see, vibration and speaker volume, texture readback, network, draws per GPU submission, relaxed float math and more; Ukrainian among the console languages | none | Defaults as upstream; no test of the switches recorded |
 | UWP app: Display settings in groups | Settings › Display groups Your TV, What games see, Upscaling (with Output resolution) and Frame rate | none | Series X: looked at by the user |
 | UWP app: graphics settings during a game | The game menu's Graphics page changes FSR 1, Output resolution, frame generation, draws per submission and the texture settings during a game | `common/emulatorConfig.*`, `guest_gpu/command_processor/commandProcessor.h`, `guest_gpu/graphicsRun.cpp` | PC and Series X: changes apply at once |
+
+## UWP app: overlay
+
+| Change | What | Upstream files touched | Checked |
+| --- | --- | --- | --- |
+| UWP app: what is going on, in the overlay | The overlay's sections: Frame, Resolution (Internal, Scaled, Display), System, RAM in its parts, Swap file, Shaders, Pipelines and Waiting; small and without the log by default, tabular digits | `kernel/memory.*`, `kernel/memoryAddressSpace.inc` | Series X: works |
