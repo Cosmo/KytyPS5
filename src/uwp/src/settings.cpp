@@ -65,6 +65,7 @@ AppSettings LoadSettings() {
 	read("guest_ram_budget_mb", settings.guest_ram_budget_mb);
 	read("guest_ram_pager_mode", settings.guest_ram_pager_mode);
 	read("guest_commit_limit_mb", settings.guest_commit_limit_mb);
+	read("swap_pool_mb", settings.swap_pool_mb);
 	read("app_memory_limit_mb", settings.app_memory_limit_mb);
 	read("impulse_triggers", settings.impulse_triggers);
 	read("haptic_rumble", settings.haptic_rumble);
@@ -92,6 +93,7 @@ void SaveSettings(const AppSettings& settings) {
 	json["game_output"]      = settings.game_output;
 	json["overlay_size"]     = settings.overlay_size;
 	json["overlay_log_lines"] = settings.overlay_log_lines;
+	json["swap_pool_mb"]               = settings.swap_pool_mb;
 	json["impulse_triggers"]           = settings.impulse_triggers;
 	json["haptic_rumble"]              = settings.haptic_rumble;
 	std::ofstream(SettingsPath(), std::ios::binary | std::ios::trunc) << json.dump(2);

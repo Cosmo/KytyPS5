@@ -42,6 +42,9 @@ struct FrameResolutions {
 };
 [[nodiscard]] FrameResolutions CurrentFrameResolutions();
 
+	uint64_t pool_bytes   = 0; // the compressed pool in RAM, and the reads it and the file served
+	uint64_t pool_hits    = 0;
+	uint64_t pool_misses  = 0;
 // Runs the emulator on its own thread inside the app. The XAML page (UI thread) provides the panel
 // frames are presented to and reports its size; the emulator's window (window.cpp) presents to it
 // and waits here until the app asks it to stop.

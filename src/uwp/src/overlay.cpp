@@ -84,11 +84,14 @@ constexpr wchar_t OverlayMarkup[] = LR"xaml(
           <RowDefinition Height="8" />
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
           <RowDefinition Height="8" />
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
+        <!-- The game's memory in the swap file (not in RAM), the compressed pool in RAM in front of it (its size and the share of reads it
+             served; - without one), and what was written to the file and read back from it. -->
       </Grid>
     </StackPanel>
   </Border>
@@ -235,6 +238,18 @@ std::wstring Duration(uint64_t ms) {
 // size, which the Xbox doubles for the TV.
 constexpr std::array<double, 3> OverlaySizes {0.6, 0.8, 1.0};
 
+	STAT_SWAP_POOL, // the compressed pool in RAM and the share of reads it served
+	     {L"Swap file", {{L"Size", STAT_SWAP_SIZE}, {L"Pool", STAT_SWAP_POOL}, {L"Out / in", STAT_SWAP_TRAFFIC}, {L"Waits", STAT_SWAP_WAIT}}},
+	return stat == STAT_SWAP_SIZE || stat == STAT_SWAP_POOL || stat == STAT_SWAP_TRAFFIC || stat == STAT_SWAP_WAIT;
+// The compressed swap pool: its size (as `size`) and the share of reads it served so far; - without one.
+std::wstring SwapPoolText(const MemoryTotals& totals, std::wstring size) {
+	const auto reads = totals.pool_hits + totals.pool_misses;
+	if (totals.pool_bytes == 0 && reads == 0) {
+		return L"-";
+	}
+	return size + Formatted(L", %.0f%% hits", reads != 0 ? static_cast<double>(totals.pool_hits) * 100.0 / static_cast<double>(reads) : 0.0);
+}
+
 } // namespace
 
 struct GameOverlay::State {
@@ -248,6 +263,7 @@ struct GameOverlay::State {
 	xaml::Controls::TextBlock  output_resolution {nullptr};
 	xaml::Controls::TextBlock  render_resolution {nullptr};
 	xaml::Controls::TextBlock  memory {nullptr};
+	xaml::Controls::TextBlock  swap_pool {nullptr};
 	xaml::Controls::TextBlock  drawing_shaders {nullptr};
 	xaml::Controls::TextBlock  compute_shaders {nullptr};
 	xaml::Controls::TextBlock  pipelines {nullptr};
@@ -282,6 +298,7 @@ void GameOverlay::State::Update() {
 	memory.Text(Megabytes(used) +
 	            (limit < (uint64_t {64} << 30) ? L" of " + Megabytes(limit) : std::wstring()));
 
+	swap_pool.Text(SwapPoolText(totals, Megabytes(totals.pool_bytes)));
 	// CPU: the process's share of all processor cores since the last update.
 	FILETIME created {}, exited {}, kernel {}, user {};
 	if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user) != 0) {
@@ -338,6 +355,7 @@ void GameOverlay::State::Update() {
 	}
 }
 
+	Set(STAT_SWAP_POOL, SwapPoolText(totals, Bytes(totals.pool_bytes)));
 GameOverlay::GameOverlay(xaml::Controls::Grid const& page, uint32_t index,
                          winrt::hstring const& game_name)
     : m_state(std::make_shared<State>()) {
@@ -353,6 +371,7 @@ GameOverlay::GameOverlay(xaml::Controls::Grid const& page, uint32_t index,
 	state.frames           = find(L"Frames").as<xaml::Shapes::Polyline>();
 	state.output_resolution = find(L"OutputResolution").as<xaml::Controls::TextBlock>();
 	state.render_resolution = find(L"RenderResolution").as<xaml::Controls::TextBlock>();
+	state.swap_pool         = find(L"SwapPool").as<xaml::Controls::TextBlock>();
 	state.controllers      = find(L"Controllers").as<xaml::Controls::Grid>();
 	state.log              = find(L"Log").as<xaml::Controls::TextBlock>();
 	page.Children().InsertAt(index, state.root);

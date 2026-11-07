@@ -121,6 +121,9 @@ FrameResolutions CurrentFrameResolutions() {
 	const auto sizes = Libs::Graphics::FrameResolution::Last();
 }
 
+	                     .pool_bytes   = guest.pool_bytes,
+	                     .pool_hits    = guest.pool_hits,
+	                     .pool_misses  = guest.pool_misses,
 // The shaders and pipelines the renderer has made so far (the overlay shows them); none before the game's renderer exists.
 std::optional<ShaderStatistics> CurrentShaderStatistics() {
 	const auto* window = Libs::Graphics::g_window.get();

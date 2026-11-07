@@ -165,6 +165,9 @@ void                   InstallGpuResources(Graphics::RenderContext* renderer) no
 bool EnsureGuestCommitted(uint64_t vaddr, uint64_t size);
 // Xbox fork (debugging the pager): what happened to the guest memory windows that these values point into (printed when the game crashes).
 void DumpPagerContext(const uint64_t* values, size_t count);
+	uint64_t pool_bytes   = 0; // the compressed pool in RAM, and the reads it and the file served
+	uint64_t pool_hits    = 0;
+	uint64_t pool_misses  = 0;
 // Xbox fork (the pager): a guest buffer that a host call reads or writes through the system (file and network I/O). It is committed (and brought
 // back from the pager's store) when the scope starts and stays in memory until it ends; the system cannot fault a window back in.
 class GuestBufferScope {

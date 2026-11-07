@@ -298,6 +298,10 @@ uint32_t GuestCommitLimitMb() {
 	return g_config != nullptr ? g_config->guest_commit_limit_mb : 0;
 }
 
+uint32_t SwapPoolMb() {
+	return g_config != nullptr ? g_config->swap_pool_mb : 0;
+}
+
 uint64_t AppMemoryUsage() {
 	return g_config != nullptr && g_config->app_memory_usage != nullptr ? g_config->app_memory_usage() : 0;
 }

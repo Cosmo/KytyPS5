@@ -125,6 +125,8 @@ struct ConfigOptions {
 	uint32_t guest_ram_pager_mode = 0;
 	// Debugging the pager: a commit of guest memory fails above this many MB of guest memory (a wall like the console's, which the PC does not have). 0: none.
 	uint32_t guest_commit_limit_mb = 0;
+	// The size of the compressed pool in front of the pager's swap file, in MB; 0: none.
+	uint32_t swap_pool_mb = 0;
 	// The app's memory use as the OS counts it (the Series X ends the app at its limit), and the limit: set by the UWP host. Null or 0 elsewhere.
 	uint64_t (*app_memory_usage)() = nullptr;
 	uint64_t app_memory_limit_bytes = 0;
@@ -215,6 +217,7 @@ bool RedZoneProtectionEnabled();
 uint32_t GuestRamBudgetMb();
 uint32_t GuestRamPagerMode();
 uint32_t GuestCommitLimitMb();
+uint32_t SwapPoolMb();
 uint64_t AppMemoryUsage();
 uint64_t AppMemoryLimit();
 #endif
