@@ -643,6 +643,21 @@ diff --git a/src/microsoft/compiler/nir_to_dxil.c b/src/microsoft/compiler/nir_t
     default:
        UNREACHABLE("unknown shader stage in nir_to_dxil");
        return DXIL_COMPUTE_SHADER;
+@@ -6323,7 +6486,7 @@ optimize_nir(struct nir_shader *s, const struct nir_to_dxil_options *opts)
+       NIR_PASS(progress, s, nir_opt_cse);
+ 
+       nir_opt_peephole_select_options peephole_select_options = {
+-         .limit = 8,
+          .indirect_load_ok = true,
+          .expensive_alu_ok = true,
+       };
+       NIR_PASS(progress, s, nir_opt_algebraic_late);
+    } while (progress);
+ 
++
+    NIR_PASS(_, s, nir_lower_undef_to_zero);
+ }
+ 
        psv0->ds.output_position_present = ctx->mod.info.has_out_position;
        psv1->sig_patch_const_or_prim_vectors = ctx->mod.num_psv_patch_consts;
        break;
