@@ -488,4 +488,26 @@ bool GameOverlay::Shown() const {
 	return m_state->root.Visibility() == xaml::Visibility::Visible;
 }
 
+void AddOverlaySettings(xaml::Controls::Panel const& overlay, xaml::Controls::Panel const& on_screen, xaml::Controls::StackPanel const& explanation,
+                        std::shared_ptr<AppSettings> settings, std::function<void()> changed) {
+	    {L"Each step shows more, from just the frame rate up to details for finding performance problems.",
+	     L"During a game, hold both triggers and press [View] + [Menu] to show or hide it."});
+	AddChoice(overlay, explanation, L"Overlay size", {L"Small", L"Medium", L"Large"}, std::min<uint32_t>(settings->overlay_size, 2),
+	          [settings, changed](size_t index) {
+		          settings->overlay_size = static_cast<uint32_t>(index);
+		          changed();
+	          });
+	AddSwitch(on_screen, explanation, L"Controllers on screen", settings->overlay_controllers, [settings, changed](bool on) {
+		settings->overlay_controllers = on;
+		changed();
+	});
+		AddChoice(on_screen, explanation, L"Log on screen", std::move(lines), selected, [settings, changed](size_t index) {
+			settings->overlay_log = index != 0;
+			if (index != 0) {
+				settings->overlay_log_lines = static_cast<uint32_t>(index) * 2;
+			}
+			changed();
+		});
+	    on_screen, explanation, L"Compile notice", settings->compile_notice,
+	    {L"Shows a notice while a game waits for its graphics to be prepared, so you know it hasn't frozen."});
 } // namespace Kyty::Uwp

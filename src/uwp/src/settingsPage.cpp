@@ -1,5 +1,7 @@
 #include "settingsPage.h"
 
+#include "controlsPage.h"
+#include "controllerSettings.h"
 #include "fileAccess.h"
 #include "folderPanel.h"
 #include "input.h"
@@ -90,8 +92,10 @@ constexpr wchar_t SettingsMarkup[] = LR"xaml(
     <RowDefinition Height="*" />
     <RowDefinition Height="Auto" />
   </Grid.RowDefinitions>
+  <TextBlock x:Name="PageTitle" Text="Settings" Style="{StaticResource PageTitleTextBlockStyle}" Margin="48,0,48,20" />
   <!-- As the Xbox's Settings: the categories on the left (the chosen one in its green), the settings of the chosen one in columns of tiles
        (SettingTile, 219 wide, 36 between columns), and next to them the explanation of the one with the focus. -->
+  <Grid x:Name="Main" Grid.Row="1" ColumnSpacing="24">
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="220" />
       <ColumnDefinition Width="*" />
@@ -116,7 +120,10 @@ constexpr wchar_t SettingsMarkup[] = LR"xaml(
           </Style>
         </ListView.ItemContainerStyle>
         <x:String>Display</x:String>
+        <x:String>Overlay</x:String>
         <x:String>Controller</x:String>
+        <x:String>System</x:String>
+        <x:String>Storage</x:String>
         <x:String>Memory and quality</x:String>
         <x:String>Developer</x:String>
       </ListView>
@@ -125,19 +132,46 @@ constexpr wchar_t SettingsMarkup[] = LR"xaml(
                  Text="Game settings apply to the next game you start." />
     </Grid>
 
+    <Grid Grid.Column="1" Margin="0,0,36,0">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="Auto" />
         <ColumnDefinition Width="*" />
       </Grid.ColumnDefinitions>
       <ScrollViewer x:Name="Panels" VerticalScrollBarVisibility="Hidden" Padding="0,0,0,16">
         <Grid>
+          <!-- A category's settings: one column, or two groups with headings where one column would be taller than the screen, as the Xbox
+               groups a page's settings in columns. -->
 
-
-
+          <StackPanel x:Name="Overlay" Orientation="Horizontal" Spacing="18" Visibility="Collapsed">
+            <StackPanel x:Name="OverlayGroup" Width="219" Spacing="8" />
+            <StackPanel x:Name="OnScreenGroup" Width="219" Spacing="8" />
           </StackPanel>
 
+          <!-- The category's pages as the Xbox shows a category's pages: wide tiles, two in a row; each opens full screen (Detail). -->
+          <Grid x:Name="Controller" ColumnSpacing="8" RowSpacing="8" Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+          </Grid>
+
+          <!-- What the emulated console tells the games. -->
+          <StackPanel x:Name="System" Width="219" Spacing="8" Visibility="Collapsed">
+            <TextBox x:Name="UserName" Header="User name" MaxLength="16" />
+          </StackPanel>
+
+          <!-- Where games are found, and where their data is kept. The headings are as AddHeading makes them. -->
+          <StackPanel x:Name="Storage" Width="474" Spacing="12" Visibility="Collapsed">
+            <TextBlock Text="Game folders" Style="{StaticResource BodyTextBlockStyle}" Margin="0,0,0,-8" />
+            <StackPanel x:Name="Folders" Spacing="8" />
             <!-- A menu where there is more than one way to choose (the Xbox's Development Files), else the picker at once. -->
+            <Button x:Name="AddFolder" Content="Add folder" />
             <DropDownButton x:Name="AddFolderMenu" Content="Add folder" Visibility="Collapsed" />
+            <TextBlock Text="Data folder" Style="{StaticResource BodyTextBlockStyle}" Margin="0,24,0,-8" />
             <!-- As a game folder's row: the path, its state under it. -->
             <StackPanel>
               <TextBlock x:Name="UserDataPath" TextWrapping="Wrap" />
@@ -168,7 +202,10 @@ constexpr wchar_t SettingsMarkup[] = LR"xaml(
           </StackPanel>
 
           <StackPanel x:Name="Developer" Orientation="Horizontal" Spacing="36" Visibility="Collapsed">
+            <StackPanel x:Name="DiagnosticsGroup" Width="219" Spacing="8" />
             <StackPanel Width="219" Spacing="8">
+              <StackPanel x:Name="TestingGroup" Spacing="8" />
+              <Button x:Name="RemoveShaders" Content="Remove compiled shaders" HorizontalAlignment="Stretch" Margin="0,8,0,0" />
               <TextBlock x:Name="RemoveShadersStatus" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
               <Button x:Name="ResetTrophies" Content="Reset all trophies" HorizontalAlignment="Stretch" Margin="0,8,0,0" />
               <TextBlock x:Name="ResetTrophiesStatus" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
@@ -177,16 +214,53 @@ constexpr wchar_t SettingsMarkup[] = LR"xaml(
         </Grid>
       </ScrollViewer>
       <!-- The explanation of the setting with the focus, or of the category: a paragraph each for what it does, its effect and a warning. -->
+      <StackPanel x:Name="Explanation" Grid.Column="1" Margin="24,0,0,0" MaxWidth="216" HorizontalAlignment="Left" VerticalAlignment="Top"
                   Spacing="12" />
+    </Grid>
+  </Grid>
+  <!-- A category's page, full screen as on the Xbox: the category and the page as the title, the page's columns of tiles (a heading over
+       each), and next to them the explanation of the tile with the focus. -->
+  <Grid x:Name="Detail" Grid.RowSpan="2" Visibility="Collapsed">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+    <TextBlock x:Name="DetailTitle" Style="{StaticResource PageTitleTextBlockStyle}" Margin="48,0,48,20" />
+    <Grid Grid.Row="1" Margin="48,0,48,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
+      <ScrollViewer VerticalScrollBarVisibility="Hidden" Padding="0,0,0,16">
+        <StackPanel x:Name="DetailColumns" Orientation="Horizontal" Spacing="36" />
+      </ScrollViewer>
+      <StackPanel x:Name="DetailExplanation" Grid.Column="1" Margin="36,0,0,0" MaxWidth="325" HorizontalAlignment="Left"
+                  VerticalAlignment="Top" Spacing="12" />
     </Grid>
   </Grid>
   <Border x:Name="Hints" Grid.Row="2" Style="{StaticResource HintBarStyle}" Margin="48,16,48,0" />
 </Grid>)xaml";
 
+// Settings › Controller's pages.
 enum class ControllerPage { Players, Servers, Feedback, Motion };
+
 struct SettingsState {
+	AppSettings settings = LoadSettings();
+	// The open pages (Detail), the shown one last. Empty while the categories show.
+	std::vector<ControllerPage> pages;
+	// Focus to restore when returning from the Button layout page.
+	winrt::weak_ref<xaml::Controls::Control> return_focus;
+	winrt::event_token back_token {};
+	bool folders_changed = false;
+	bool left = false;
+	std::function<void(bool)> back;
+	winrt::weak_ref<xaml::Controls::StackPanel> folders;
 	// Back for the Development Files panel while it shows (ShowDevelopmentFilesPanel); false once it went.
 	std::function<bool()> folder_back;
+	// Held, not weak: with weak references these lines stayed empty on the Xbox. They have no handlers, so nothing leads from them
+	// back to the state.
+	xaml::Controls::TextBlock user_data_path {nullptr};
+	xaml::Controls::TextBlock user_data_status {nullptr};
 	xaml::Controls::TextBlock logs_path {nullptr};
 	xaml::Controls::TextBlock logs_status {nullptr};
 	xaml::Controls::TextBlock shader_cache_path {nullptr};
@@ -208,15 +282,20 @@ void ShowWritableFolder(xaml::Controls::TextBlock const& path_text, xaml::Contro
 	status.Visibility(path.empty() ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
 	if (path.empty()) {
 		path_text.Text(DefaultDataFolderName());
+		status.Text(L"");
 		return;
 	}
+	path_text.Text(path.make_preferred().wstring());
 	// Windows' "file not found", "path not found" and "device not ready": the folder or its drive is not there, which no access helps.
 	constexpr std::array<uint32_t, 3> MISSING = {2, 3, 21};
 	const auto                        error   = write_error(path);
 	if (error == 0) {
+		status.Text(L"Writable");
 	} else if (std::find(MISSING.begin(), MISSING.end(), error) != MISSING.end()) {
+		status.Text(L"Can't be found. Plug in the drive or choose another folder.");
 	} else {
 		// Only a PC can give apps access to a folder: on the Xbox, the drive goes to a PC for it, where its letter differs (GrantCommand writes X:).
+		status.Text(L"Can't be written. Error code " + std::to_wstring(error) + L".\n" +
 		                             (IsXbox() ? L"To allow it, plug the drive into a PC and run this there as administrator, with the drive's letter for X:\n"
 		                                       : L"To allow it, run this as administrator:\n") +
 		                             GrantCommand(path, true));
@@ -272,9 +351,15 @@ winrt::fire_and_forget AddFolder(std::shared_ptr<SettingsState> state) {
 
 // A row per game folder: the path, whether the app may read it, and Remove.
 void ListFolders(const std::shared_ptr<SettingsState>& state) {
+	const auto panel = state->folders.get();
+	if (panel == nullptr) {
+		return;
+	}
+	panel.Children().Clear();
 	if (state->settings.game_folders.empty()) {
 		xaml::Controls::TextBlock none;
 		none.Text(L"No folders added.");
+		panel.Children().Append(none);
 	}
 	for (size_t index = 0; index < state->settings.game_folders.size(); index++) {
 		auto folder = state->settings.game_folders[index];
@@ -312,6 +397,7 @@ void ListFolders(const std::shared_ptr<SettingsState>& state) {
 		row.Children().Append(text);
 		row.Children().Append(remove);
 		xaml::Controls::Grid::SetColumn(remove, 1);
+		panel.Children().Append(row);
 	}
 }
 
@@ -321,6 +407,7 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	auto page       = xaml::Markup::XamlReader::Load(SettingsMarkup).as<xaml::Controls::Grid>();
 	auto state      = std::make_shared<SettingsState>();
 	state->back     = std::move(back);
+	state->folders  = winrt::make_weak(page.FindName(L"Folders").as<xaml::Controls::StackPanel>());
 	auto& settings  = state->settings;
 	const auto save = [state] { SaveSettings(state->settings); };
 
@@ -344,6 +431,8 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		    IsXbox() ? Paragraphs {L"The refresh rate the console reports to games. Most games are made for 60 Hz.",
 		                           L"At 120 Hz, games with a 120 Hz mode switch to it, but the Xbox in Dev Mode shows at most 60 pictures a second, whatever your "
 		                           L"TV is set to."}
+	AddSwitch(
+	    [state, save](bool on) {
 #ifdef KYTY_HAS_FSR
 	constexpr bool frame_generation = true;
 #else
@@ -363,16 +452,93 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		    {L"Syncs each frame to the display's refresh for smooth, even motion, at the cost of slightly higher input latency.",
 		     L"When off, frames are shown as soon as they're ready, with lower latency."});
 	}
+		    save();
+	    },
+	// Overlay: the same tiles as in the game menu's Overlay, in two groups.
+	AddHeading(panel(L"OverlayGroup"), L"Overlay");
+	AddHeading(panel(L"OnScreenGroup"), L"Also on screen");
+	AddOverlaySettings(panel(L"OverlayGroup"), panel(L"OnScreenGroup"), explanation, std::shared_ptr<AppSettings>(state, &state->settings), save);
 
+	// Controller: its pages as entries. Players and DSU servers are the same as in the game menu's Controllers.
+	auto       main_view    = page.FindName(L"Main").as<xaml::UIElement>();
+	auto       page_title   = page.FindName(L"PageTitle").as<xaml::UIElement>();
+	auto       detail       = page.FindName(L"Detail").as<xaml::UIElement>();
+	auto       detail_title = page.FindName(L"DetailTitle").as<xaml::Controls::TextBlock>();
+	auto       columns      = page.FindName(L"DetailColumns").as<xaml::Controls::StackPanel>();
+	auto       detail_text  = page.FindName(L"DetailExplanation").as<xaml::Controls::StackPanel>();
+	const auto hints        = page.FindName(L"Hints").as<xaml::Controls::Border>();
+	// Shows a page; set below, as the pages open each other.
+	auto show_page = std::make_shared<std::function<void(ControllerPage)>>();
+	const auto open_page = [state, weak_show = std::weak_ptr(show_page)](ControllerPage which) {
+		if (const auto show = weak_show.lock()) {
+			state->pages.push_back(which);
+			(*show)(which);
+		}
+	};
+	const auto entries = panel(L"Controller");
+	// The entries have no text, as the Xbox's: their names say where they go (the focus on one clears the text column).
+	const auto add_entry = [&entries, &explanation](xaml::Controls::Button const& entry) {
+		Explain(entry, explanation, {});
+		entries.Children().Append(entry);
+	};
+	// In Segoe MDL2 Assets: People, Wifi (as the DSU controllers' symbol in the lists), Volume, Game.
+	constexpr wchar_t PEOPLE_SYMBOL[] = {0xE716, 0};
+	constexpr wchar_t WIFI_SYMBOL[]   = {0xE701, 0};
+	constexpr wchar_t VOLUME_SYMBOL[] = {0xE767, 0};
+	constexpr wchar_t GAME_SYMBOL[]   = {0xE7FC, 0};
 	constexpr wchar_t ROTATE_SYMBOL[] = {0xE7AD, 0};
+	const auto        players_entry   = MakeEntry(PEOPLE_SYMBOL, L"Players", [open_page] { open_page(ControllerPage::Players); });
+	const auto        servers_entry   = MakeEntry(WIFI_SYMBOL, L"Remote Controllers", [open_page] { open_page(ControllerPage::Servers); });
+	const auto        feedback_entry  = MakeEntry(VOLUME_SYMBOL, L"Feedback and audio", [open_page] { open_page(ControllerPage::Feedback); });
 	const auto        motion_entry    = MakeEntry(ROTATE_SYMBOL, L"Motion sensors", [open_page] { open_page(ControllerPage::Motion); });
+	// The controls page, and back here with the focus on its entry.
+	auto layout_entry = MakeEntry(GAME_SYMBOL, L"Button layout", [] {});
+	layout_entry.Click([state, weak_page = winrt::make_weak(page)](winrt::Windows::Foundation::IInspectable const& sender, auto const&) {
+		auto shown = weak_page.get();
+		if (shown == nullptr) {
+			return;
+		}
+		state->return_focus = winrt::make_weak(sender.as<xaml::Controls::Control>());
+		xaml::Window::Current().Content(CreateControlsPage([shown] { xaml::Window::Current().Content(shown); }, L"Controller"));
+	});
 	for (const auto& entry: {players_entry, servers_entry, feedback_entry, motion_entry, layout_entry}) {
+		add_entry(entry);
+	}
+	// Remote Controllers (the DSU servers) shows only with Developer › Remote Controllers on; the others close up, two in a row.
 	const auto place_entries = [players_entry, servers_entry, feedback_entry, motion_entry, layout_entry](bool dsu) {
+		servers_entry.Visibility(dsu ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
+		std::vector<xaml::Controls::Button> shown = {players_entry};
+		if (dsu) {
+			shown.push_back(servers_entry);
+		}
+		shown.push_back(feedback_entry);
 		shown.push_back(motion_entry);
+		shown.push_back(layout_entry);
+		for (size_t index = 0; index < shown.size(); index++) {
+			xaml::Controls::Grid::SetRow(shown[index], static_cast<int>(index / 2));
+			xaml::Controls::Grid::SetColumn(shown[index], static_cast<int>(index % 2));
+		}
+	};
+	place_entries(settings.dsu_enabled);
+
+	*show_page = [state, save, main_view, page_title, detail, detail_title, columns, detail_text, hints, open_page](ControllerPage which) {
+		columns.Children().Clear();
+		detail_text.Children().Clear();
+		SetHints(hints, {{XboxButton::A, L"Select"}, {XboxButton::B, L"Back"}});
+		main_view.Visibility(xaml::Visibility::Collapsed);
+		page_title.Visibility(xaml::Visibility::Collapsed);
+		detail.Visibility(xaml::Visibility::Visible);
+		SetPageTitle(detail_title, L"Controller",
 		             which == ControllerPage::Players   ? L"Players"
 		             : which == ControllerPage::Servers ? L"Remote Controllers"
 		             : which == ControllerPage::Motion  ? L"Motion sensors"
 		                                                : L"Feedback and audio");
+
+		const auto settings = std::shared_ptr<AppSettings>(state, &state->settings);
+		if (which == ControllerPage::Players) {
+			AddPlayersColumns(columns, detail_text, hints, settings, save, [open_page] { open_page(ControllerPage::Servers); });
+		} else if (which == ControllerPage::Servers) {
+			AddServerColumns(columns, settings, save);
 		} else if (which == ControllerPage::Motion) {
 			const auto stick = AddColumn(columns, L"Right stick");
 			AddChoice(
@@ -385,12 +551,97 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 			    {L"With View held, the right stick moves the motion sensors, as if you tilted a DualSense.",
 			     L"Back suits games that aim up when you tilt the controller toward you. Forward suits games you steer by tipping it, such "
 			     L"as rolling a ball. Applies when a game starts."});
+		} else {
+			const auto vibration = AddColumn(columns, L"Vibration");
+			const auto audio     = AddColumn(columns, L"Speaker and microphone");
+			AddChoice(
+			    vibration, detail_text, L"Vibration intensity", Percentages(), std::min<size_t>((state->settings.controller_vibration + 5) / 10, 10),
+			    [state, save](size_t index) {
+				    state->settings.controller_vibration = static_cast<uint32_t>(index * 10);
+				    save();
+			    },
+			    {L"Sets how strongly the controller vibrates, including haptic feedback played as rumble.",
+			     L"At 0%, the controller doesn't vibrate. Impulse Triggers aren't affected."});
+			AddSwitch(
+			    vibration, detail_text, L"Haptics as gentle rumble", state->settings.haptic_rumble,
+			    [state, save](bool on) {
+				    state->settings.haptic_rumble = on;
+				    save();
+			    },
+			    {L"Plays the DualSense's haptic feedback as gentle rumble.",
+			     L"Short effects, such as footsteps or impacts, give a soft bump. Continuous effects, such as rain or an engine, bump only when they "
+			     L"start.",
+			     L"Game audio isn't affected."});
+			AddSwitch(
+			    vibration, detail_text, L"Impulse Triggers", state->settings.impulse_triggers,
+			    [state, save](bool on) {
+				    state->settings.impulse_triggers = on;
+				    save();
+			    },
+			    {L"Plays the DualSense's adaptive trigger effects as vibration in the Xbox controller's triggers.",
+			     L"A trigger that would resist or vibrate rumbles softly while you press it. A trigger that would give way rumbles once.",
+			     L"Pressed all the way down, a trigger stops vibrating."});
+			AddSwitch(
+			    audio, detail_text, L"Speaker on the headset", state->settings.headset_speaker,
+			    [state, save](bool on) {
+				    state->settings.headset_speaker = on;
+				    save();
+			    },
+			    // The Xbox doesn't report a controller's headset (input.h): there it is always the chat headset.
+			    {IsXbox() ? L"Plays sound meant for player 1's DualSense speaker on your chat headset, such as one plugged into the controller."
+			              : L"Plays sound meant for player 1's DualSense speaker on a headset plugged into player 1's controller, or else on your "
+			                L"Windows communications device.",
+			     L"Without a headset, it plays with the rest of the game audio."});
+			AddChoice(
+			    audio, detail_text, L"Speaker volume", Percentages(), std::min<size_t>((state->settings.controller_speaker_volume + 5) / 10, 10),
+			    [state, save](size_t index) {
+				    state->settings.controller_speaker_volume = static_cast<uint32_t>(index * 10);
+				    save();
+			    },
+			    {L"Sets the volume of sound meant for the DualSense speaker.", L"At 50%, it plays at the game's own volume. 100% is 6 dB louder."});
+			AddSwitch(
+			    audio, detail_text, L"Headset microphone", state->settings.headset_mic,
+			    [state, save](bool on) {
+				    state->settings.headset_mic = on;
+				    save();
+				    if (on) {
+					    RequestMicrophoneAccess();
+				    }
+			    },
+			    {IsXbox() ? L"Lets games use your chat headset's microphone as player 1's DualSense microphone, for example to blow into."
+			              : L"Lets games use the microphone of a headset plugged into player 1's controller, or else your Windows communications "
+			                L"microphone, as player 1's DualSense microphone.",
+			     L"When this is off, games don't find a microphone.",
+			     IsXbox() ? L"The first time, you're asked to allow KytyPS5 to use your microphone. If you decline, you can allow it later in the "
+			                L"privacy settings."
+			              : L"The first time, you're asked to allow KytyPS5 to use your microphone. If you decline, you can allow it later in "
+			                L"Windows privacy settings."});
+		}
+		columns.UpdateLayout();
+		FocusFirst(columns);
+	};
+	// Back from a page: to the page under it (the focus on the tile that opened this one), or to the categories' entries.
 	const auto close_page = [state, show_page, main_view, page_title, detail, columns, detail_text, players_entry, servers_entry, feedback_entry,
 	                         motion_entry] {
+		const auto closed = state->pages.back();
+		state->pages.pop_back();
+		if (!state->pages.empty()) {
+			(*show_page)(state->pages.back());
+			FocusFirst(columns, L"servers");
+			return;
+		}
+		columns.Children().Clear();
+		detail_text.Children().Clear();
+		detail.Visibility(xaml::Visibility::Collapsed);
+		main_view.Visibility(xaml::Visibility::Visible);
+		page_title.Visibility(xaml::Visibility::Visible);
+		main_view.UpdateLayout();
 		(closed == ControllerPage::Players   ? players_entry
 		 : closed == ControllerPage::Servers ? servers_entry
 		 : closed == ControllerPage::Motion  ? motion_entry
 		                                     : feedback_entry)
+		    .Focus(xaml::FocusState::Keyboard);
+	};
 
 	auto user_name = page.FindName(L"UserName").as<xaml::Controls::TextBox>();
 	user_name.Text(winrt::to_hstring(settings.user_name));
@@ -401,6 +652,8 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 			args.Cancel(true);
 		}
 	});
+	user_name.TextChanged([state, save](winrt::Windows::Foundation::IInspectable const& sender, auto const&) {
+		state->settings.user_name = winrt::to_string(sender.as<xaml::Controls::TextBox>().Text());
 		save();
 	});
 	Explain(user_name, explanation,
@@ -410,6 +663,7 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	{
 		std::vector<std::wstring> languages(CONSOLE_LANGUAGES.begin(), CONSOLE_LANGUAGES.end());
 		AddChoice(
+		    panel(L"System"), explanation, L"Console language", std::move(languages),
 		    std::min<size_t>(settings.console_language, CONSOLE_LANGUAGES.size() - 1),
 		    [state, save](size_t index) {
 			    state->settings.console_language = static_cast<uint32_t>(index);
@@ -433,6 +687,7 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	    },
 	    {L"Lets games that support PS5 3D audio place sounds around you.",
 	     L"With Headphones as the audio output it uses headphone surround (HRTF)."});
+	    panel(L"System"), explanation, L"Skip intro logos", settings.skip_intro_logos,
 	AddSwitch(
 	    panel(L"System"), explanation, L"Home screen music", settings.home_screen_music,
 	    [state, save](bool on) {
@@ -451,6 +706,7 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	// Memory and quality. Game memory paging: Automatic is "not set" (on where the app's memory limit is small), the others are the cap in MB.
 	const auto memory   = panel(L"MemoryGroup");
 	const auto textures = panel(L"TextureGroup");
+	AddHeading(memory, L"Memory");
 	AddHeading(textures, L"Textures");
 	{
 		std::vector<std::pair<uint32_t, std::wstring>> choices = {{0xFFFFFFFFu, L"Automatic"},         {0, L"Off: all game memory stays in RAM"},
@@ -476,6 +732,10 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		    },
 		    {L"When game memory goes over its limit, the parts the game has not used lately move to the swap file. They load back when the game "
 		     L"needs them.",
+		     IsXbox() ? L"Automatic turns it on, with a limit that fits the console's memory. The MB choices set the limit for the game's memory. It "
+		                L"is lower while the GPU needs the room."
+		              : L"Automatic turns this on when the app may use 8 GB or less, as on the Xbox. The MB choices set the limit for the game's memory. "
+		                L"It is lower while the GPU needs the room.",
 		     L"Off can crash games that need more memory than there is."});
 	}
 	AddChoice(
@@ -557,6 +817,8 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		    save();
 	    },
 	    {L"Uses smaller blocks of GPU memory and makes some buffers only when they are needed.",
+	     L"Saved about 300 MB in a test, with no visible difference.",
+	     IsXbox() ? L"Off can crash games when memory runs out." : L"Off can crash games on the Xbox when memory runs out."});
 
 	// Storage: game folders, and the data folder. Where the Xbox's Development Files can be read (the system's folder picker doesn't show it),
 	// Add folder opens a menu: the picker (File Explorer, as the Xbox shows it) or a panel with Development Files' folders. Choose folder always
@@ -593,6 +855,7 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 
 	auto add_folder      = page.FindName(L"AddFolder").as<xaml::Controls::Button>();
 	auto add_folder_menu = page.FindName(L"AddFolderMenu").as<xaml::Controls::DropDownButton>();
+	add_folder.Click([state](auto const&, auto const&) { AddFolder(state); });
 	if (development_files) {
 		add_folder.Visibility(xaml::Visibility::Collapsed);
 		add_folder_menu.Visibility(xaml::Visibility::Visible);
@@ -603,9 +866,13 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		                              }}}));
 	}
 	Paragraphs game_folders_help = {
+	    L"KytyPS5 looks for games in its own Games folder and in the folders listed here, two folder levels deep.",
+	    L"A game is a folder with eboot.bin, or a .zar archive with eboot.bin at its root.",
+	    L"Each folder must allow apps to read it. If one does not, the library shows how to allow it."};
 	if (development_files) {
 		game_folders_help.emplace_back(L"Development Files is the folder the Device Portal's File explorer copies files into.");
 	}
+	Explain(add_folder, explanation, game_folders_help);
 	Explain(add_folder_menu, explanation, game_folders_help);
 
 	state->user_data_path   = page.FindName(L"UserDataPath").as<xaml::Controls::TextBlock>();
@@ -625,8 +892,13 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	}
 	data_choices.emplace_back(DefaultDataFolderName(), [set_user_data] { set_user_data({}); });
 	choose_user_data.Flyout(menu(std::move(data_choices)));
+	const Paragraphs data_folder_help = {
+	    L"The folder for saves, patches and trophies, for example on a USB drive. KytyPS5 keeps them in the subfolders _SaveData, _Patches and "
+	    L"_Trophies.",
+	    L"Saves, patches and trophies in the old folder are not moved. To keep them, copy these subfolders to the new folder yourself.",
 	    std::wstring(L"If the folder can't be written when a game starts, for example when the drive is not plugged in, that game uses ") +
 	        (IsXbox() ? L"internal storage." : L"the default folder.")};
+	Explain(choose_user_data, explanation, data_folder_help);
 
 	// The shader cache, written as the user's data: the same choices as the data folder.
 	state->shader_cache_path   = page.FindName(L"ShaderCachePath").as<xaml::Controls::TextBlock>();
@@ -691,6 +963,12 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		target.Height += 48;
 		args.TargetRect(target);
 	});
+
+	// Developer: what goes to the log, and what helps testing.
+	const auto developer = panel(L"DiagnosticsGroup");
+	const auto testing   = panel(L"TestingGroup");
+	AddHeading(developer, L"Diagnostics");
+	AddHeading(testing, L"Testing");
 	AddSwitch(
 	    developer, explanation, L"Graphics debug layer", settings.debug_layer,
 	    [state, save](bool on) {
@@ -724,6 +1002,13 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	    },
 	    {L"When the GPU hangs or crashes, the log names the shaders it was running and saves them.", L"Makes games slower."});
 	AddSwitch(
+	    testing, explanation, L"Multi-threaded video decoding", settings.video_decode_threads,
+	    [state, save](bool on) {
+		    state->settings.video_decode_threads = on;
+		    save();
+	    },
+	    {L"Decodes the videos games play through the system video player on all CPU cores.",
+	     L"Off decodes them on one thread. Use it to test video problems."});
 	AddSwitch(
 	    testing, explanation, L"Hardware video decoding", settings.video_hardware_decode,
 	    [state, save](bool on) {
@@ -762,6 +1047,15 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		    save();
 	    },
 	    {L"Draws the surfaces games refine on the GPU, such as water and terrain.", L"When off, those surfaces are not drawn."});
+	AddSwitch(
+	    testing, explanation, L"Remote Controllers", settings.dsu_enabled,
+	    [state, save, place_entries](bool on) {
+		    state->settings.dsu_enabled = on;
+		    save();
+		    SetControllerAssignment(state->settings.controller_auto, state->settings.controller_players, DsuServersInUse(state->settings));
+		    place_entries(on);
+	    },
+	    {L"Adds Remote Controllers: controllers that a DSU-compatible app on your PC or phone shares over your network. Still being tested."});
 	// The games' compiled shaders (ShaderCacheFolder, a file or two per game): each game compiles them afresh on its next start.
 	auto remove_shaders_status = page.FindName(L"RemoveShadersStatus").as<xaml::Controls::TextBlock>();
 	auto remove_shaders        = page.FindName(L"RemoveShaders").as<xaml::Controls::Button>();
@@ -805,18 +1099,27 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	auto categories = page.FindName(L"Categories").as<xaml::Controls::ListView>();
 	auto panels     = page.FindName(L"Panels").as<xaml::Controls::ScrollViewer>();
 	std::vector<xaml::UIElement> category_panels;
+	for (const auto* name: {L"Display", L"Overlay", L"Controller", L"System", L"Storage", L"Memory", L"Developer"}) {
 		category_panels.push_back(page.FindName(name).as<xaml::UIElement>());
 	}
 	// The explanation while a category is chosen and before a setting of it has the focus.
 	const std::vector<Paragraphs> category_explanations = {
 	    {},
 	    {},
+	    {},
 	    {L"The console's own settings: the user's name, the language, the intro logos and the home screen music."},
+	    {L"Where KytyPS5 looks for games, and where it keeps saves, patches and trophies."},
+	    {IsXbox() ? L"Turning a memory option off can crash games that need the memory."
+	              : L"On the Xbox, turning a memory option off can crash games that need the memory."},
 	    {},
 	};
+	const auto explain_category = [explanation, category_explanations](int32_t index) {
+		if (index >= 0 && static_cast<size_t>(index) < category_explanations.size()) {
 			ShowExplanation(explanation, category_explanations[static_cast<size_t>(index)]);
 		}
 	};
+	categories.SelectionChanged([panels, category_panels, explain_category](winrt::Windows::Foundation::IInspectable const& sender, auto const&) {
+		const auto index = sender.as<xaml::Controls::ListView>().SelectedIndex();
 		if (index < 0) {
 			return;
 		}
@@ -824,21 +1127,29 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 			category_panels[panel_index].Visibility(panel_index == static_cast<size_t>(index) ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
 		}
 		panels.ChangeView(nullptr, 0.0, nullptr, true);
+		explain_category(index);
 	});
 	categories.SelectedIndex(0);
 	// Whether the focus is in the settings (B goes back to the categories) or in the categories (B leaves the page).
 	auto in_panel = std::make_shared<bool>(false);
 	panels.GotFocus([in_panel](auto const&, auto const&) { *in_panel = true; });
+	categories.GotFocus([in_panel, explain_category](winrt::Windows::Foundation::IInspectable const& sender, auto const&) {
 		*in_panel = false;
+		explain_category(sender.as<xaml::Controls::ListView>().SelectedIndex());
 	});
 
 	// Back: B, Escape or the window's back button (shown while the page is open).
+	const auto leave = [state, in_panel, categories, close_page] {
 		if (state->folder_back) {
 			const auto back = state->folder_back; // (a copy: going back may end the panel)
 			if (back()) {
 				return;
 			}
 			state->folder_back = nullptr;
+		}
+		if (!state->pages.empty()) {
+			close_page();
+			return;
 		}
 		if (*in_panel) {
 			categories.Focus(xaml::FocusState::Keyboard);
@@ -856,6 +1167,25 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 			leave();
 		}
 	});
+	// Each time the page shows: it shows again after the controls page (Button layout), with the focus back on that entry.
+	page.Loaded([state, categories, leave](auto const&, auto const&) {
+		auto navigation = winrt::Windows::UI::Core::SystemNavigationManager::GetForCurrentView();
+		navigation.AppViewBackButtonVisibility(winrt::Windows::UI::Core::AppViewBackButtonVisibility::Visible);
+		state->back_token = navigation.BackRequested([leave](auto const&, winrt::Windows::UI::Core::BackRequestedEventArgs const& args) {
+			args.Handled(true);
+			leave();
+		});
+		if (const auto control = state->return_focus.get()) {
+			control.Focus(xaml::FocusState::Keyboard);
+			state->return_focus = {};
+		} else {
+			categories.Focus(xaml::FocusState::Keyboard);
+		}
+	});
+	page.Unloaded([state](auto const&, auto const&) {
+		auto navigation = winrt::Windows::UI::Core::SystemNavigationManager::GetForCurrentView();
+		navigation.BackRequested(state->back_token);
+		navigation.AppViewBackButtonVisibility(winrt::Windows::UI::Core::AppViewBackButtonVisibility::Collapsed);
 	});
 	return page;
 }

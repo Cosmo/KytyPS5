@@ -166,3 +166,4 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | Change | What | Upstream files touched | Checked |
 | --- | --- | --- | --- |
 | UWP app: the Xbox's look | Screens measured on the Series X's own: one hint bar, the Xbox's text size, settings as tiles with an explanation next to them, upstream's Kyty logo on the tiles and the splash screen | none | Series X: matches the Xbox's own screens |
+| UWP app: settings pages and game menu as on the Xbox | Settings in clear categories (Display, Overlay, Controller, System, Storage, Memory and quality, Developer), the Controller pages full screen, and the game menu as a side panel over the dimmed game | none | Series X: looked at by the user |

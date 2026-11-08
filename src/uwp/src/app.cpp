@@ -1,6 +1,7 @@
 #include "app.h"
 
 #include "cheatsPage.h"
+#include "controllerSettings.h"
 #include "emulatorHost.h"
 #include "fileAccess.h"
 #include "gameImages.h"
@@ -42,6 +43,7 @@
 #include <winrt/Windows.UI.Composition.h>
 #include <winrt/Windows.UI.Xaml.Hosting.h>
 #include <winrt/Windows.UI.Xaml.Media.Animation.h>
+#include <winrt/Windows.UI.Xaml.Shapes.h>
 
 #include <algorithm>
 #include <array>
@@ -145,7 +147,11 @@ constexpr wchar_t GameMarkup[] = LR"xaml(
     </Grid>
   </Grid>
 
+  <!-- The game menu (View + Menu, or Escape): the game keeps running behind it, dimmed. The menu is a panel on the left (Overlay's on the
+       right); the text of the item with the focus floats next to it, always at the height of the panel's first item. No hint bar. -->
   <Grid x:Name="Menu" Visibility="Collapsed">
+    <Rectangle x:Name="MenuDim" Fill="Black" Opacity="0.8" />
+    <Grid x:Name="MenuPanel" Width="320" HorizontalAlignment="Left" Padding="24,32,24,24" Background="#1F1F1F">
       <Grid.RowDefinitions>
         <RowDefinition Height="Auto" />
         <RowDefinition Height="Auto" />
@@ -153,6 +159,13 @@ constexpr wchar_t GameMarkup[] = LR"xaml(
       </Grid.RowDefinitions>
                  Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}" />
       <TextBlock x:Name="MenuTitle" Grid.Row="1" Style="{StaticResource SubtitleTextBlockStyle}"
+                 MaxLines="2" TextTrimming="CharacterEllipsis" Margin="0,4,0,20" />
+      <!-- Overlay, Controllers and its DSU servers: tiles as on the settings page. -->
+      <ScrollViewer x:Name="MenuSettings" Grid.Row="2" VerticalScrollBarVisibility="Hidden" Visibility="Collapsed">
+        <StackPanel x:Name="MenuTiles" Spacing="8" />
+      </ScrollViewer>
+      <!-- Trophies: the running game's progress and trophies (ShowGameTrophies). -->
+      <Grid x:Name="MenuTrophies" Grid.Row="2" Visibility="Collapsed" />
         <ListView x:Name="MenuItems" SelectionMode="None" IsItemClickEnabled="True" Margin="-12,0">
           <ListView.ItemContainerStyle>
             <Style TargetType="ListViewItem">
@@ -165,6 +178,7 @@ constexpr wchar_t GameMarkup[] = LR"xaml(
                    Text="Saving, then back to the library..." />
       </StackPanel>
     </Grid>
+    <StackPanel x:Name="MenuText" HorizontalAlignment="Left" VerticalAlignment="Top" Spacing="12" />
   </Grid>
 </Grid>)xaml";
 
@@ -344,6 +358,8 @@ xaml::UIElement CreateProblemPage(winrt::hstring const& subject, GameProblem con
 	                                                 : xaml::Visibility::Visible;
 	command.Text(problem.command);
 	command.Visibility(has_command);
+	// On the Xbox the command is for a PC, which the console's clipboard doesn't reach.
+	copy.Visibility(IsXbox() ? xaml::Visibility::Collapsed : has_command);
 	copy.Click([text = problem.command](auto const&, auto const&) {
 		winrt::Windows::ApplicationModel::DataTransfer::DataPackage package;
 		package.SetText(text);
@@ -513,9 +529,20 @@ winrt::fire_and_forget ShowStartScreen(xaml::Controls::Grid page, std::filesyste
 }
 
 
+// The game menu's panel is 320 wide; the text of the item with the focus starts 28 beside it, level with the panel's first item.
+constexpr double MENU_PANEL_WIDTH = 320;
+constexpr double MENU_TEXT_GAP    = 28;
+constexpr double MENU_TEXT_TOP    = 100;
+constexpr double MENU_TEXT_WIDTH  = 310;
+constexpr double MENU_DIM         = 0.8;
+constexpr double MENU_OVERLAY_DIM = 0.72;
+
 // Sets up the game menu and the overlay of the page of `game`.
 void SetUpGameMenu(xaml::Controls::Grid const& page, GameEntry const& game, winrt::hstring const& title) {
+	auto menu_title    = page.FindName(L"MenuTitle").as<xaml::Controls::TextBlock>();
+	auto text          = page.FindName(L"MenuText").as<xaml::Controls::StackPanel>();
 	auto trophies_view = page.FindName(L"MenuTrophies").as<xaml::Controls::Grid>();
+	menu_title.Text(title);
 
 	// The overlay goes under the menu, over the launch screen: its log shows the start too.
 	uint32_t menu_index = 0;
@@ -527,20 +554,116 @@ void SetUpGameMenu(xaml::Controls::Grid const& page, GameEntry const& game, winr
 		SetOverlayShown(shown);
 	};
 
+	const auto resume      = MenuEntry(L"Resume");
+	const auto settings    = MenuEntry(L"Overlay", true);
+	const auto controllers = MenuEntry(L"Controllers", true);
+	const auto trophies    = MenuEntry(L"Trophies", true);
 	const auto compile     = MenuEntry(L"Compile pipelines");
+	const auto dump        = MenuEntry(L"Save frame dump");
+	const auto quit        = MenuEntry(L"Quit to library");
+	// The tools under a line.
+	xaml::Controls::ListViewItem line;
+	{
+		xaml::Shapes::Rectangle rule;
+		rule.Height(1);
+		rule.Fill(xaml::Media::SolidColorBrush(winrt::Windows::UI::ColorHelper::FromArgb(0xFF, 0x3A, 0x3A, 0x3A)));
+		line.Content(rule);
+		line.HorizontalContentAlignment(xaml::HorizontalAlignment::Stretch);
+		line.MinHeight(0);
+		line.Padding(xaml::ThicknessHelper::FromLengths(12, 6, 12, 6));
+		line.IsEnabled(false);
+		line.IsTabStop(false);
+	}
+	// What each entry does, next to the panel while it has the focus.
+	struct EntryText {
+		xaml::Controls::ListViewItem entry;
+		const wchar_t*               name;
+		Paragraphs                   text;
+	};
+	const std::vector<EntryText> entry_texts = {
+	    {resume, L"Resume", {L"Closes the menu and goes back to the game.", L"While the menu is open, the game keeps running, but its controls pause."}},
+	    {settings, L"Overlay", {L"Choose what the overlay shows over the game. The game stays in view, so you see each change right away."}},
+	    {controllers,
+	     L"Controllers",
+	     {LoadSettings().dsu_enabled
+	          ? L"Choose which controllers play, and as which player. Add Remote Controllers to use controllers that DSU-compatible apps share "
+	            L"over your network."
+	          : L"Choose which controllers play, and as which player."}},
+	    {trophies, L"Trophies", {L"See this game's trophies and which ones you've earned."}},
 	    {compile,
 	     L"Compile pipelines",
 	     {L"Compiles the pipelines this game used before, in the background, so that new areas stutter less.",
 	      L"Best at the title screen: it takes a few minutes, and it uses memory until the game ends."}},
-		const auto shown_if = [](bool shown) { return shown ? xaml::Visibility::Visible : xaml::Visibility::Collapsed; };
-		list.Visibility(shown_if(view == MenuView::Entries));
-		trophies_view.Visibility(shown_if(view == MenuView::Trophies));
-	// The running game's trophies, read anew each time so that the ones earned in this session show.
-		set_view(MenuView::Trophies);
+	    {dump, L"Save frame dump", {L"Saves the next frame's render targets as PNG files, to help find graphics problems."}},
+	    {quit, L"Quit to library", {L"Closes the game and goes back to the library. Progress the game hasn't saved is lost."}},
 	};
+	items.GotFocus([text, entry_texts](auto const&, xaml::RoutedEventArgs const& args) {
+		const auto focused = args.OriginalSource().try_as<xaml::Controls::ListViewItem>();
+		for (const auto& entry: entry_texts) {
+			if (focused == entry.entry) {
+				ShowExplanation(text, entry.name, {}, entry.text);
+				return;
+			}
+		}
+	});
+	// The tiles go when another view shows (Controllers' follow the controllers while they are there).
+	auto       current_view = std::make_shared<MenuView>(MenuView::Entries);
+	const auto set_view     = [dim, panel, menu_title, title, list, settings_view, trophies_view, tiles, text, current_view](MenuView view) {
+		*current_view       = view;
+		const auto shown_if = [](bool shown) { return shown ? xaml::Visibility::Visible : xaml::Visibility::Collapsed; };
+		panel.HorizontalAlignment(overlay_view ? xaml::HorizontalAlignment::Right : xaml::HorizontalAlignment::Left);
+		text.HorizontalAlignment(overlay_view ? xaml::HorizontalAlignment::Right : xaml::HorizontalAlignment::Left);
+		text.Margin(overlay_view ? xaml::ThicknessHelper::FromLengths(0, MENU_TEXT_TOP, MENU_PANEL_WIDTH + MENU_TEXT_GAP, 0)
+		                    : xaml::ThicknessHelper::FromLengths(MENU_PANEL_WIDTH + MENU_TEXT_GAP, MENU_TEXT_TOP, 0, 0));
+		text.Width(MENU_TEXT_WIDTH);
+		dim.Opacity(overlay_view ? MENU_OVERLAY_DIM : MENU_DIM);
+		list.Visibility(shown_if(view == MenuView::Entries));
+		settings_view.Visibility(shown_if(overlay_view || view == MenuView::Controllers || view == MenuView::Servers));
+		trophies_view.Visibility(shown_if(view == MenuView::Trophies));
+		tiles.Children().Clear();
+		text.Children().Clear();
+		                : view == MenuView::Controllers ? winrt::hstring(L"Controllers")
+		                : view == MenuView::Servers     ? winrt::hstring(L"Remote Controllers")
+		                : view == MenuView::Trophies    ? winrt::hstring(L"Trophies")
+		                                                : title);
+	const auto in_subview = [current_view] { return *current_view != MenuView::Entries; };
+	const auto open_settings = [set_view, tiles, text, overlay] {
+		set_view(MenuView::Overlay);
+		AddOverlaySettings(tiles, tiles, text, values, [values, overlay] {
+	// The DSU servers, as on the settings page (Settings › Controller › Remote Controllers); a change applies at once.
+	const auto open_servers = [set_view, tiles, text] {
+		set_view(MenuView::Servers);
+		auto values = std::make_shared<AppSettings>(LoadSettings());
+		AddServerTiles(tiles, text, values, [values] { SaveSettings(*values); });
+		tiles.UpdateLayout();
+		FocusFirst(tiles);
+	};
+	// The controllers and their players, as on the settings page (Settings › Controller › Players); a change applies at once.
+	const auto open_controllers = [set_view, tiles, text, open_servers] {
+		set_view(MenuView::Controllers);
+		auto values = std::make_shared<AppSettings>(LoadSettings());
+		AddPlayersTiles(tiles, text, values, [values] { SaveSettings(*values); }, open_servers);
+		tiles.UpdateLayout();
+		FocusFirst(tiles);
+	};
+	// The running game's trophies, read anew each time so that the ones earned in this session show.
+	const auto open_trophies = [set_view, trophies_view, text, game] {
+		set_view(MenuView::Trophies);
+		ShowGameTrophies(trophies_view, game, text);
+	};
+	// Back to the entries, with the focus on the one the view was opened with; from the DSU servers back to the controllers.
+	const auto close_subview = [set_view, items, current_view, open_controllers, tiles] {
+		if (*current_view == MenuView::Servers) {
+			open_controllers();
+			FocusFirst(tiles, L"servers");
+			return;
+		}
 		set_view(MenuView::Entries);
 		FocusControl(items.ContainerFromIndex(from));
 
+		if (!open) {
+			set_view(MenuView::Entries);
+		}
 		menu.Visibility(open ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
 		PauseGameInput(open || GameKeyboardShown() || SystemDialogShown());
 		if (open) {
@@ -569,6 +692,10 @@ void SetUpGameMenu(xaml::Controls::Grid const& page, GameEntry const& game, winr
 	};
 
 			show(false);
+			return;
+		}
+		if (is(controllers)) {
+			open_controllers();
 			return;
 		}
 		if (is(trophies)) {

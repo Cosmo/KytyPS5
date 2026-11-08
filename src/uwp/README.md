@@ -1,7 +1,9 @@
 # UWP app (Windows and Xbox Dev Mode)
 
+`src/uwp` is the KytyPS5 app for UWP: the launcher, the game menu, the settings, the trophies, the button layout page, the overlay and the controller input. It runs on Windows with Developer Mode and is packaged for Xbox Dev Mode.
 
 - **Home screen.** The games of the game folders as a row of covers over the selected game's background. A starts a game, Menu opens its options (its details, Pipelines, Play, Launch activity..., Cheats, Hide game), Y scans the folders again. Pipelines picks how every game started from the library builds its pipelines: when needed, the known ones alongside, or the known ones first. Launch activity... (for a game that takes it) starts the game in one of its activities, for that run. The icons at the top right open the controller page, the trophies and the settings.
+- **Game menu.** View + Menu in a game: resume, the overlay's settings, the controllers, the trophies, save a frame dump, quit to the library. A panel at the side over the dimmed game, the text of the item with the focus next to it (always at the height of the panel's first item), no hint bar. Its Overlay panel is on the right, so that each change shows in the overlay at once.
 - **Trophies.** Each game's trophies, how many of each grade are earned, and when. A trophy a game unlocks shows as a system notification with its name (`src/uwp/src/trophyToast.*`); the Xbox takes no picture in notifications, so it shows the app's logo. Selecting the notification opens the trophy: its details over the game while one runs, else the trophies page at it.
 
 ## Design
@@ -14,6 +16,8 @@
 ## Controllers
 
 The controllers are the Xbox's own (`Windows.Gaming.Input`, the same on a PC and on Xbox) and those of DSU servers on the network (`dsu.h`), for example DualSenses that a PC serves with DSU Bridge, or a phone. They form one list, and the list is not the players: Settings › Controller › Players and the game menu's Controllers list the controllers by player (Player 1 at the top, then 2 to 4, then "Not playing"); the overlay and the library list them in the same order (P1 to P4, – for none). A controller's tile shows its name and player; its text shows its connection and battery, a DSU controller (named "Remote Controller") also its server and the end of its MAC address, which tells two alike apart. Y on a controller's tile makes it vibrate (a DualSense through DSU Bridge also lights up white), to see which one it is.
+
+Settings › Controller follows the Xbox's Settings: its pages are entries (Players, Remote Controllers, Feedback and audio, Button layout), and each opens full screen with its tiles in columns and the text of the tile with the focus beside them; Players opens DSU servers one level deeper too. The game menu's Controllers shows the same Players tiles in its panel, and its DSU servers one level deeper.
 
 - **Automatically** (the default): each controller takes the lowest free player of the four when it appears, and gives it back when it goes away. A fifth plays for none.
 - **Manually**: each controller plays for the player chosen for it (none, or 1 to 4), also mid-game; one not chosen yet plays for player 1, so that the game always has one (an Xbox controller's id can change between app runs, which forgets its choice). Choosing a player for a controller switches to this mode. Several controllers can play for the same player, and their input adds up: buttons, the stick and trigger moved furthest, the first finger on a touchpad, the first network controller's motion sensors. A phone clipped to an Xbox controller is simply a DSU controller with the same player.

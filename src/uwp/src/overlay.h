@@ -25,6 +25,11 @@ private:
 	std::shared_ptr<State> m_state;
 };
 
+// The overlay's settings as tiles, for the settings page and the game menu: what it shows (Off is OverlayShown) and its size in `overlay`,
+// the controllers, the log and the compile notice in `on_screen` (the game menu passes one panel for both), changed in `settings`. Only
+// what isn't clear from its name has a text. `changed` runs after each change.
+void AddOverlaySettings(winrt::Windows::UI::Xaml::Controls::Panel const&      overlay,
+                        winrt::Windows::UI::Xaml::Controls::Panel const&      on_screen,
 } // namespace Kyty::Uwp
 
 #endif // EMULATOR_SRC_UWP_OVERLAY_H_

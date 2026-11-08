@@ -147,6 +147,7 @@ constexpr wchar_t LauncherMarkup[] = LR"xaml(
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="4">
             <!-- A controller, drawn like the trophy cup: how the Xbox controller plays a PS5 game. -->
             <Button x:Name="ControlsButton" Background="Transparent" BorderThickness="0" Padding="8"
+                    ToolTipService.ToolTip="Button layout" AutomationProperties.Name="Button layout">
               <Viewbox Width="20" Height="20">
                 <Canvas Width="24" Height="24">
                   <Path Stroke="{ThemeResource SystemControlForegroundBaseHighBrush}" StrokeThickness="1.5"
@@ -1277,9 +1278,12 @@ xaml::UIElement CreatePage(LauncherActions actions, bool scan, std::optional<siz
 	if (count == 0 && hidden != 0) {
 		find(L"EmptyTitle").as<xaml::Controls::TextBlock>().Text(L"All games are hidden");
 		find(L"EmptyText").as<xaml::Controls::TextBlock>().Text(
+		    IsXbox() ? L"Press Y to scan the game folders again and show them."
+		             : L"Press Y (or F5) to scan the game folders again and show them.");
 	} else if (count == 0) {
 		find(L"EmptyText").as<xaml::Controls::TextBlock>().Text(
 		    L"KytyPS5 looks for games (folders with eboot.bin, and .zar archives) in:" + searched +
+		    L"\n\nCopy a game there, or add a game folder in Settings " + wchar_t {0x203A} + L" Storage.");
 	}
 	if (count == 0) {
 		find(L"Empty").as<xaml::UIElement>().Visibility(xaml::Visibility::Visible);

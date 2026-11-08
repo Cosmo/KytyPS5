@@ -28,6 +28,12 @@ constexpr NamedButton TEXT_BUTTONS[] = {
 };
 // its right (A turns it over); or a tile that opens something, with a line under its name.
 enum class TileKind { Choice, Switch, Action };
+	tile.button.GotFocus([focused](winrt::Windows::Foundation::IInspectable const& sender, auto const&) {
+		sender.as<xaml::Controls::Button>().Background(focused);
+	});
+	tile.button.LostFocus([normal](winrt::Windows::Foundation::IInspectable const& sender, auto const&) {
+		sender.as<xaml::Controls::Button>().Background(normal);
+	});
 	if (kind != TileKind::Switch) {
 	} else if (kind == TileKind::Switch) {
 // A paragraph of an explanation, with the buttons named in brackets as their symbols (the face buttons in their colours).
@@ -163,6 +169,12 @@ xaml::Controls::Button MakeEntry(const wchar_t* symbol, const wchar_t* name, std
 	entry.CornerRadius(xaml::CornerRadiusHelper::FromUniformRadius(0));
 	entry.BorderThickness(xaml::ThicknessHelper::FromUniformLength(0));
 	entry.Background(normal);
+	entry.GotFocus([focused](winrt::Windows::Foundation::IInspectable const& sender, auto const&) {
+		sender.as<xaml::Controls::Button>().Background(focused);
+	});
+	entry.LostFocus([normal](winrt::Windows::Foundation::IInspectable const& sender, auto const&) {
+		sender.as<xaml::Controls::Button>().Background(normal);
+	});
 	xaml::Controls::StackPanel content;
 	content.Orientation(xaml::Controls::Orientation::Horizontal);
 	xaml::Controls::FontIcon icon;
@@ -185,6 +197,8 @@ xaml::Controls::Button MakeEntry(const wchar_t* symbol, const wchar_t* name, std
 
 xaml::Controls::Button AddChoice(xaml::Controls::Panel const& panel, xaml::Controls::StackPanel const& explanation, const wchar_t* name,
                                  std::vector<std::wstring> choices, size_t selected, std::function<void(size_t)> chosen, Paragraphs help) {
+	tile.button.Click([value = tile.value, choices = std::move(choices), current, chosen = std::move(chosen)](winrt::Windows::Foundation::IInspectable const& sender, auto const&) {
+		flyout.ShowAt(sender.as<xaml::Controls::Button>());
 	return tile.button;
 xaml::Controls::Button AddAction(xaml::Controls::Panel const& panel, xaml::Controls::StackPanel const& explanation, const wchar_t* name,
                                  const wchar_t* detail, std::function<void()> clicked, Paragraphs help) {
