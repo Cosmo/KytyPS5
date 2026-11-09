@@ -237,6 +237,14 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		SaveSettings(state->settings);
 		ShowUserData(state);
 	AddSwitch(
+	    testing, explanation, L"Hardware video decoding", settings.video_hardware_decode,
+	    [state, save](bool on) {
+		    state->settings.video_hardware_decode = on;
+		    save();
+	    },
+	    {L"Decodes the videos games play through the system video player with the console's video decoder, so the CPU stays free for the game.",
+	     L"Videos the decoder can't take are decoded on the CPU. Off decodes all of them on the CPU."});
+	AddSwitch(
 	    testing, explanation, L"Guest clock at PS5 speed", settings.guest_tsc,
 	    [state, save](bool on) {
 		    state->settings.guest_tsc = on;

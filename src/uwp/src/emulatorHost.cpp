@@ -227,6 +227,7 @@ void EmulatorHost::Start(winrt::Windows::UI::Xaml::Controls::SwapChainPanel cons
 		config.gpu_memory_savings          = settings.gpu_memory_savings;
 		config.swap_pool_mb                = settings.swap_pool_mb;
 		config.video_decode_threads        = settings.video_decode_threads;
+		config.video_hardware_decode       = settings.video_hardware_decode;
 		config.gpu_crash_diagnostics       = settings.gpu_crash_diagnostics;
 		config.app_memory_usage            = [] { return static_cast<uint64_t>(winrt::Windows::System::MemoryManager::AppMemoryUsage()); };
 		config.app_memory_limit_bytes      = settings.app_memory_limit_mb != 0 ? static_cast<uint64_t>(settings.app_memory_limit_mb) << 20u

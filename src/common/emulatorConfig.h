@@ -177,6 +177,13 @@ struct ConfigOptions {
 	bool gpu_memory_savings   = false;
 	bool video_decode_threads = false;
 #endif
+	// The system video player's videos decoded by the hardware video decoder where it takes them (Libs::VideoHardware), the CPU otherwise: on
+	// in the UWP app unless a setting turns it off; off in the desktop build, which keeps upstream's behaviour.
+#if defined(KYTY_PLATFORM_UWP)
+	bool video_hardware_decode = true;
+#else
+	bool video_hardware_decode = false;
+#endif
 	// Debugging: DRED and the GPU trace (a marker before and after every draw and dispatch), so that a GPU hang or a device removal names the draw
 	// it happened in. They cost time on every draw, so they are off unless a setting turns them on (gpu_hang_exit_seconds also needs the trace).
 	bool gpu_crash_diagnostics = false;
@@ -290,6 +297,7 @@ bool GpuMemorySavings();
 uint32_t SwapPoolMb();
 bool GpuCrashDiagnostics();
 bool VideoDecodeThreads();
+bool VideoHardwareDecode();
 uint64_t AppMemoryUsage();
 uint64_t AppMemoryLimit();
 #endif
