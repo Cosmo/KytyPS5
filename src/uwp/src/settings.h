@@ -55,8 +55,20 @@ struct AppSettings {
 	uint32_t guest_ram_pager_mode = 0;
 	// Debugging the pager, only in the file: a commit of guest memory fails above this many MB of guest memory (Config::GuestCommitLimitMb). 0: none.
 	uint32_t guest_commit_limit_mb = 0;
+	// Low quality, only in the file: sampled block-compressed textures from texture_mip_skip_min_size texels up lose their texture_mip_skip finest mip levels on the GPU
+	// (Config::TextureMipSkip). 0: off.
+	uint32_t texture_mip_skip          = 1;
+	uint32_t texture_mip_skip_min_size = 2048;
+	// The settings page: uncompressed textures lose those levels too (Config::TextureMipSkipUncompressed). Off.
+	bool texture_mip_skip_uncompressed = false;
+	// The settings page, for speed: textures sampled this many mip levels coarser (Config::TextureLodBias; 0: off), and anisotropic filtering
+	// (Config::AnisotropicFiltering; on).
+	uint32_t texture_lod_bias      = 0;
+	bool     anisotropic_filtering = true;
+	bool gpu_memory_savings   = true;
 	// The size of the compressed pool in front of the swap file, in MB; 0: none (Config::SwapPoolMb).
 	uint32_t swap_pool_mb     = 0;
+	bool video_decode_threads = true;
 	// The settings page, Developer: the detailed memory report in the log every 10 seconds (GPU memory by kind, the pager's counters, the game's memory
 	// ranges; Config::GpuMemoryLog). Off: short lines only.
 	// The settings page, Developer: DRED and the GPU trace, so a GPU hang or crash names the draw (Config::GpuCrashDiagnostics). Off.

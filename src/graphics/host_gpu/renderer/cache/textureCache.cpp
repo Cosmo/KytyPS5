@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cinttypes>
 #include <cstring>
@@ -809,6 +810,14 @@ TextureCache::OverlapResult TextureCache::ResolveOverlap(const ImageInfo& reques
 	}
 	const bool safe_to_delete = m_gc_tick - cached.tick_accessed_last > NumFramesBeforeRemoval &&
 	                            cached.heap_refs.load(std::memory_order_relaxed) == 0u;
+	if (cached.info.host_skip != 0) {
+		// A reduced image (low quality) has no mip level or slice to give to another image, and cannot grow: the overlapping request gets an image of its own, and
+		// the reduced one goes when it is old enough, like an image of another mip layout.
+		if (safe_to_delete) {
+			FreeImage(cached_id);
+		}
+		return {merged_id};
+	}
 
 	const uint32_t requested_block = requested.bytes_per_block * requested.samples;
 	const uint32_t cached_block    = cached.info.bytes_per_block * cached.info.samples;
@@ -942,6 +951,17 @@ ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId source_id) {
 
 bool TextureCache::CanDownload(const Image& image) const {
 	const auto& info = image.info;
+	// Low quality: a reduced host image has no finest levels, so it cannot give the guest's memory its contents back.
+	if (info.host_skip != 0) {
+		static std::atomic_bool noted = false;
+		if (image.IsGpuModified() && !noted.exchange(true, std::memory_order_relaxed)) {
+			Log::WriteToConsoleAndLog(fmt::format(
+			    "Textures: a texture loaded at a lower resolution that the GPU wrote is not read back to the game's memory: {}x{}, {} levels "
+			    "(noted once)\n",
+			    info.extent.width, info.extent.height, info.resources.levels));
+		}
+		return false;
+	}
 	if (info.samples != 1 || image.backing.samples != 1 || info.resources.layers == 0 ||
 	    info.data.size % info.resources.layers != 0) {
 		return false;
@@ -966,7 +986,15 @@ void TextureCache::UploadImage(Image& image, Buffer& source, uint64_t source_off
 			EXIT("TextureCache: invalid color-attachment upload\n");
 		}
 		const auto linear = m_tiler.Detile(source.Handle(), source_offset, info);
-		const auto copies = info.BufferCopies(linear.offset);
+		auto       copies = info.BufferCopies(linear.offset);
+		if (info.host_skip != 0) {
+			// Low quality: the host image has no finest levels: no copies for them, and the levels count from the first one it has
+			const uint32_t skip = info.host_skip;
+			std::erase_if(copies, [skip](const vk::BufferImageCopy& copy) { return copy.imageSubresource.mipLevel < skip; });
+			for (auto& copy: copies) {
+				copy.imageSubresource.mipLevel -= skip;
+			}
+		}
 		destination.Upload(copies, linear.buffer, linear.offset, linear.size);
 		Common::DebugCounters::Add(Common::DebugCounters::Counter::TextureUploadBytes, linear.size);
 		return;
@@ -1350,6 +1378,28 @@ ImageId TextureCache::AssociateStencil(ImageId depth_id, GuestRange stencil) {
 	return association;
 }
 
+// Low quality: how many of its finest mip levels the host image of a texture leaves out. Only sampled, block-compressed 2D textures with a long mip chain qualify: they
+// cannot be render targets or storage images, and nothing but samplers reads them (a guest that fetches or measures them by texel sees the smaller host image). With
+// texture_mip_skip_uncompressed uncompressed ones too: render targets have no such mip chain.
+static uint8_t HostMipSkip(const TextureCache::ImageDesc& desc) {
+	const uint32_t skip  = Config::TextureMipSkip();
+	const auto&    info  = desc.info;
+	const bool     block = info.IsBlock();
+	if (skip == 0 || skip > 4 || desc.type != TextureCache::BindingType::Texture || (!block && !Config::TextureMipSkipUncompressed()) || info.samples != 1 ||
+	    info.IsVolume() || info.HasMetadata() || info.IsDepth() || info.type != Prospero::ImageType::kColor2D || info.resources.levels < skip + 4 ||
+	    info.extent.depth != 1) {
+		return 0;
+	}
+	// Block-compressed levels stay whole blocks.
+	const uint32_t align = block ? 3u : 0u;
+	const uint32_t size  = std::max(info.extent.width, info.extent.height);
+	if (size < Config::TextureMipSkipMinSize() || ((info.extent.width >> skip) & align) != 0 || ((info.extent.height >> skip) & align) != 0 ||
+	    (info.extent.width >> skip) == 0 || (info.extent.height >> skip) == 0) {
+		return 0;
+	}
+	return static_cast<uint8_t>(skip);
+}
+
 ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_format) {
 	ValidateImageDesc(desc);
 	EXIT_IF(desc.info.data.Empty());
@@ -1440,11 +1490,32 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_format) {
 			} else if (resolved.info.resources < desc.info.resources) {
 				FreeImage(result);
 				result = {};
+			} else if (resolved.info.host_skip != 0 && desc.type != BindingType::Texture) {
+				// Low quality: a reduced image is a sampled copy of the guest's texture without its finest levels. What the GPU is about
+				// to write (a render target, a storage image) or to show gets an image of the guest's size instead: the reduced one has
+				// no place for those levels. (A game sampled a 1920x1080 image with six levels, then wrote it; the read-back of the
+				// written image asked the reduced host image for levels and sizes it does not have, and D3D12 refused the command list.)
+				static std::atomic_bool noted = false;
+				if (!noted.exchange(true, std::memory_order_relaxed)) {
+					Log::WriteToConsoleAndLog(fmt::format(
+					    "Textures: a texture loaded at a lower resolution is written by the GPU and gets its full size: {}x{}, {} levels "
+					    "(noted once)\n",
+					    resolved.info.extent.width, resolved.info.extent.height, resolved.info.resources.levels));
+				}
+				FreeImage(result);
+				result = {};
 			}
 		}
 		if (!result) {
-			result         = InsertImage(desc.info);
-			auto& inserted = m_slot_images[result];
+			ImageInfo to_insert = desc.info;
+			// Only the D3D12 images make the smaller host image.
+#if defined(KYTY_GPU_BACKEND_D3D12)
+			to_insert.host_skip = HostMipSkip(desc);
+#else
+			(void)&HostMipSkip;
+#endif
+			result              = InsertImage(to_insert);
+			auto& inserted      = m_slot_images[result];
 			if (m_buffer_cache.HasGpuDirtyBytes(inserted.info.data.address,
 			                                    inserted.info.data.size)) {
 				inserted.MarkBufferModified();

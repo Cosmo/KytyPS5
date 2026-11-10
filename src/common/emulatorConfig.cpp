@@ -331,12 +331,35 @@ uint32_t GuestCommitLimitMb() {
 	return g_config != nullptr ? g_config->guest_commit_limit_mb : 0;
 }
 
+uint32_t TextureMipSkip() {
+}
+
+uint32_t TextureMipSkipMinSize() {
+}
+
+bool TextureMipSkipUncompressed() {
+}
+
+uint32_t TextureLodBias() {
+}
+
+bool AnisotropicFiltering() {
+}
+
+bool GpuMemorySavings() {
+	return g_config == nullptr || g_config->gpu_memory_savings;
+}
+
 uint32_t SwapPoolMb() {
 	return g_config != nullptr ? g_config->swap_pool_mb : 0;
 }
 
 bool GpuCrashDiagnostics() {
 	return g_config != nullptr && g_config->gpu_crash_diagnostics;
+}
+
+bool VideoDecodeThreads() {
+	return g_config == nullptr || g_config->video_decode_threads;
 }
 
 uint64_t AppMemoryUsage() {

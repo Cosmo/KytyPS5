@@ -17,7 +17,9 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace Kyty::Uwp {
 
@@ -74,6 +76,8 @@ constexpr wchar_t SettingsMarkup[] = LR"xaml(
     <RowDefinition Height="Auto" />
     <RowDefinition Height="*" />
   </Grid.RowDefinitions>
+                 Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
+
 struct SettingsState {
 };
 
@@ -165,6 +169,19 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	}
 
 	{
+		                                                          {1500, L"Up to 1500 MB in RAM"},  {2000, L"Up to 2000 MB in RAM"},
+		                                                          {3000, L"Up to 3000 MB in RAM"},  {4000, L"Up to 4000 MB in RAM"},
+		                                                          {5120, L"Up to 5120 MB in RAM"}};
+		if (std::none_of(choices.begin(), choices.end(), [&](const auto& choice) { return choice.first == settings.guest_ram_budget_mb; })) {
+		}
+		for (size_t index = 0; index < choices.size(); index++) {
+			if (choices[index].first == settings.guest_ram_budget_mb) {
+			}
+		}
+	}
+		}
+	}
+	{
 		std::vector<std::pair<uint32_t, std::wstring>> choices = {{0, L"Off"}, {128, L"128 MB"}, {256, L"256 MB"}, {512, L"512 MB"}, {768, L"768 MB"}, {1024, L"1024 MB"}};
 		if (std::none_of(choices.begin(), choices.end(), [&](const auto& choice) { return choice.first == settings.swap_pool_mb; })) {
 			choices.emplace_back(settings.swap_pool_mb, std::to_wstring(settings.swap_pool_mb) + L" MB, from the settings file");
@@ -186,6 +203,7 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		    {L"Keeps recently swapped game memory compressed in RAM, so it comes back faster than from the swap file.",
 		     L"A bigger pool holds more, but leaves the game less RAM. Takes effect the next time a game starts."});
 	}
+
 	ListFolders(state);
 
 	state->user_data_path   = page.FindName(L"UserDataPath").as<xaml::Controls::TextBlock>();
