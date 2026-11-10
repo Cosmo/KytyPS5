@@ -1,9 +1,12 @@
 #include "kernel/memory.h"
 
 #include "common/assert.h"
+#include "common/emulatorConfig.h"
 #include "common/logging/log.h"
 #include "xbox/lazyCounters.h"
 #include "xbox/lazyRegions.h"
+#include "xbox/pagerRules.h"
+#include "xbox/pagerStore.h"
 #include "xbox/tunables.h"
 #include "common/stringUtils.h"
 #include "common/threads.h"
@@ -18,14 +21,20 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <condition_variable>
+#include <deque>
 #include <magic_enum.hpp>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <shared_mutex>
+#include <stop_token>
+#include <thread>
 #include <vector>
 
 #if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
@@ -900,8 +909,86 @@ bool HandleCommitFault(uint64_t fault_vaddr, bool is_write) noexcept {
 	return g_guest_address_space != nullptr && g_guest_address_space->HandleCommitFault(fault_vaddr, is_write);
 }
 
+// Heap kept back for making room (MakeRoomForNew): when the app is at its limit, the heap is full too, and evicting guest memory needs a little
+// of it (the pager's map of evicted windows). Taken with malloc, which does not call the new handler; back once room was made.
+static std::atomic<void*> g_heap_reserve {nullptr};
+constexpr size_t          kHeapReserve = size_t {32} << 20u;
+
+static void RefillHeapReserve() {
+	if (g_heap_reserve.load(std::memory_order_relaxed) == nullptr) {
+		void* block = std::malloc(kHeapReserve);
+		void* none  = nullptr;
+		if (block != nullptr && !g_heap_reserve.compare_exchange_strong(none, block)) {
+			std::free(block);
+		}
+	}
+}
+
+uint64_t MakeRoomForHost(uint64_t size) {
+	const uint64_t freed = g_guest_address_space != nullptr ? g_guest_address_space->MakeRoomForHost(size) : 0;
+	if (freed != 0) {
+		RefillHeapReserve();
+	}
+	return freed;
+}
+
+// (MakeRoomForNew) operator new fails as without the new handler.
+[[noreturn]] static void NoRoomForNew() {
+#if defined(__cpp_exceptions)
+	throw std::bad_alloc();
+#else
+	std::abort(); // (as operator new itself, without exceptions)
+#endif
+}
+
+// operator new found no memory: the heap reserve goes back first; then some of the guest's memory makes room and new tries again; when
+// nothing could leave, it fails as before (std::bad_alloc). Not for an allocation this thread makes while making room.
+static void MakeRoomForNew() {
+	constexpr uint64_t       kRoom        = uint64_t {64} << 20u;
+	static thread_local bool making_room  = false;
+	if (void* reserve = g_heap_reserve.exchange(nullptr); reserve != nullptr) {
+		std::free(reserve);
+		return;
+	}
+	if (making_room || g_guest_address_space == nullptr) {
+		NoRoomForNew();
+	}
+	struct Guard {
+		Guard() { making_room = true; }
+		~Guard() { making_room = false; }
+		KYTY_CLASS_NO_COPY(Guard);
+	} guard;
+	if (MakeRoomForHost(kRoom) == 0) {
+		NoRoomForNew();
+	}
+}
+
 bool EnsureGuestCommitted(uint64_t vaddr, uint64_t size) {
 	return g_guest_address_space == nullptr || g_guest_address_space->EnsureCommitted(vaddr, size);
+}
+
+void DumpPagerContext(const uint64_t* values, size_t count) {
+	if (g_guest_address_space != nullptr) {
+		g_guest_address_space->DumpPagerContext(values, count);
+	}
+}
+
+GuestBufferScope::GuestBufferScope(uint64_t vaddr, uint64_t size) {
+	if (g_guest_address_space != nullptr) {
+		m_id = g_guest_address_space->PinBuffer(vaddr, size);
+	}
+}
+
+GuestBufferScope::~GuestBufferScope() {
+	if (m_id != 0 && g_guest_address_space != nullptr) {
+		g_guest_address_space->UnpinBuffer(m_id);
+	}
+}
+
+void PinGuestStack(uint64_t vaddr, uint64_t size) {
+	if (g_guest_address_space != nullptr) {
+		g_guest_address_space->PinRange(vaddr, size);
+	}
 }
 
 void RestoreHostProtection(uint64_t vaddr, uint64_t size, Common::VirtualMemory::Mode old_mode) noexcept {
@@ -1035,9 +1122,15 @@ void Initialize() {
 	g_virtual_ranges      = std::make_unique<VirtualRanges>();
 	EXIT_IF(!g_guest_address_space->SelfTest());
 	EXIT_IF(!SelfTestSub64SharedPlaceholderAlias());
+	if (g_guest_address_space->LazyEnabled()) {
+		RefillHeapReserve();
+		std::set_new_handler(MakeRoomForNew);
+	}
 }
 
 void Shutdown() {
+	std::set_new_handler(nullptr);
+	std::free(g_heap_reserve.exchange(nullptr));
 	g_pooled_memory.reset();
 	g_flexible_memory.reset();
 	g_physical_memory.reset();

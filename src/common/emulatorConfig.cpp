@@ -290,6 +290,25 @@ bool RedZoneProtectionEnabled() {
 	return g_config->red_zone_protection_enabled;
 }
 
+uint32_t GuestRamBudgetMb() {
+	return g_config != nullptr ? g_config->guest_ram_budget_mb : 0;
+}
+
+uint32_t GuestCommitLimitMb() {
+	return g_config != nullptr ? g_config->guest_commit_limit_mb : 0;
+}
+
+uint64_t AppMemoryUsage() {
+	return g_config != nullptr && g_config->app_memory_usage != nullptr ? g_config->app_memory_usage() : 0;
+}
+
+uint64_t AppMemoryLimit() {
+	return g_config != nullptr ? g_config->app_memory_limit_bytes : 0;
+}
+
+uint32_t GuestRamPagerMode() {
+	return g_config != nullptr ? g_config->guest_ram_pager_mode : 0;
+}
 #endif
 
 const Keymap& GetKeymap() {

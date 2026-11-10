@@ -20,6 +20,7 @@
 #include <winrt/Windows.ApplicationModel.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Storage.h>
+#include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.ViewManagement.h>
 #include <winrt/Windows.UI.Xaml.h>
 
@@ -100,6 +101,12 @@ void EmulatorHost::Start(winrt::Windows::UI::Xaml::Controls::SwapChainPanel cons
 		// Guest memory is committed on first touch, so a fault can come inside any guest function, and its exception frame must not land on the
 		// red zone below the guest's stack pointer (the emulator's --redzone option: the guest's code is patched to keep it clear).
 		config.red_zone_protection_enabled = true;
+		config.guest_ram_budget_mb         = settings.guest_ram_budget_mb;
+		config.guest_ram_pager_mode        = settings.guest_ram_pager_mode;
+		config.guest_commit_limit_mb       = settings.guest_commit_limit_mb;
+		config.app_memory_usage            = [] { return static_cast<uint64_t>(winrt::Windows::System::MemoryManager::AppMemoryUsage()); };
+		config.app_memory_limit_bytes      = settings.app_memory_limit_mb != 0 ? static_cast<uint64_t>(settings.app_memory_limit_mb) << 20u
+		                                                                       : static_cast<uint64_t>(winrt::Windows::System::MemoryManager::AppMemoryUsageLimit());
 		Emulator::Run(options);
 
 		Log("emulator stopped\n");

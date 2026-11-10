@@ -62,6 +62,10 @@ AppSettings LoadSettings() {
 	read("game_output", settings.game_output);
 	read("overlay_size", settings.overlay_size);
 	read("overlay_log_lines", settings.overlay_log_lines);
+	read("guest_ram_budget_mb", settings.guest_ram_budget_mb);
+	read("guest_ram_pager_mode", settings.guest_ram_pager_mode);
+	read("guest_commit_limit_mb", settings.guest_commit_limit_mb);
+	read("app_memory_limit_mb", settings.app_memory_limit_mb);
 	read("impulse_triggers", settings.impulse_triggers);
 	read("haptic_rumble", settings.haptic_rumble);
 	return settings;
