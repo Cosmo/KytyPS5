@@ -33,6 +33,9 @@ struct HostShaderFeatures {
 	// The BDA page table has two levels (BdaLayout, the D3D12 build: 32 MB instead of the flat table's 768 MB, for the Xbox's GPU
 	// memory budget): a guest address's lookup reads the directory first.
 	bool bda_two_level = false;
+	// Samplers with unnormalized coordinates (texel positions), which D3D12 has none of: the shader divides the coordinates by the
+	// size of the image's first level (ResourceSpecialization::unnormalized_samplers) and samples with a normalized sampler.
+	bool unnormalized_samplers_in_shader = false;
 	// Storage images of one or two dimensions are declared as arrays of them and written at layer 0 of the view: a D3D12 storage
 	// view of a plain 1D or 2D image starts at the image's first layer, and games write later layers of arrays through such views
 	// (the host's view is then an array view of the one layer).
