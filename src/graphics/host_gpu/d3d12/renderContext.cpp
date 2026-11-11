@@ -152,6 +152,7 @@ void RenderContext::PrepareBda() {
 		return true;
 	}();
 	std::shared_lock lock(m_mapped_ranges_mutex);
+	m_buffer_cache.SynchronizeBda(m_mapped_ranges);
 	m_fault_process_pending = true;
 }
 
