@@ -347,6 +347,17 @@ void SetDynamicState(const CommandBuffer& buffer, ID3D12GraphicsCommandList* lis
 	}
 }
 
+void LogSnapshot(RenderContext& context, const DrawTargets& targets) {
+	if (!Config::FrameDumpSnapshots() || !FrameDump::LogActive() || targets.color_count == 0 || !targets.colors[0].image_id) {
+	const auto& desc = targets.colors[0].desc;
+	const auto stats = context.GetTextureCache().SnapshotStats(targets.colors[0].image_id);
+std::string DescribeDraw(const GraphicContext& graphics, const CommandBuffer& buffer, const DrawCallInfo& draw, const DrawRenderState& state,
+                         const DrawTargets& targets, vk::PrimitiveTopology topology,
+	const auto key = MakeGraphicsPipelineKey(graphics, std::span {targets.colors, targets.color_count}, targets.depth, std::span {state.vertex_info.data(), 1}, buffer,
+	for (uint32_t i = 0; i < targets.color_count; i++) {
+		const auto& color = targets.colors[i];
+	if (targets.depth.image_id) {
+		const auto& depth = targets.depth;
 // What one draw of a mesh program run as a compute shader may use of the device's memory; a bigger draw takes more chunks.
 constexpr uint64_t MeshRecordBytes = uint64_t {32} << 20u;
 constexpr uint64_t MeshIndexBytes  = uint64_t {8} << 20u;
@@ -1087,7 +1098,15 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 		}
 	}
 
+	// Register the aligned index span before preparing descriptors, since creating a cached
+	// buffer can merge buffers that the draw binds. The shader fetches whole dwords.
+	uint64_t mesh_index_begin = 0;
+	uint64_t mesh_index_end   = 0;
 	if (mesh && draw.indexed) {
+		const auto size = static_cast<uint64_t>(draw.index_count) * index_source.guest_element_size;
+		mesh_index_begin = index_source.address & ~uint64_t {3};
+		mesh_index_end   = (index_source.address + size + 3u) & ~uint64_t {3};
+		(void)m_context.GetBufferCache().FindBuffer(mesh_index_begin, mesh_index_end - mesh_index_begin);
 	}
 	auto&                            bindings = m_graphics_bindings;
 	std::array<PreparedBindings*, 4> descriptor_stages {};
@@ -1112,9 +1131,18 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 	PrepareGraphicsBindings(stages, m_targets);
 	PreparedVertexBuffers vertex_bindings;
 	PreparedIndexBuffer   index_binding;
+	Buffer*               mesh_index_buffer = nullptr;
+	uint64_t              mesh_index_data   = 0;
 	if (!mesh) {
 		AcquireVertexBuffers(buffer, vs_input_info, vertex_bindings);
 		index_binding   = PrepareIndexBuffer(buffer, indices);
+	} else if (draw.indexed) {
+		const auto [indices_buffer, offset] = m_context.GetBufferCache().ObtainBuffer(
+		    mesh_index_begin, mesh_index_end - mesh_index_begin, false);
+		const auto byte_offset = offset + (index_source.address & 3u);
+		EXIT_IF(byte_offset > UINT32_MAX);
+		mesh_index_buffer = indices_buffer;
+		mesh_index_data   = (uint64_t {mesh_index_buffer->BindlessIndex()} << 32u) | byte_offset;
 	}
 	// Indirect records the GPU reads (DrawEmitInfo::indirect), which have the layout of D3D12's draw arguments.
 	std::pair<Buffer*, uint64_t> indirect_records {};
@@ -1189,6 +1217,7 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 	back_faces.stencil_front   = back_faces.stencil_back;
 	const bool depth_in_shader = !mesh && !tessellation && DepthRangeInShader(buffer.GetRegisters(), vs_input_info, topology);
 	const auto get_pipeline    = [&](const RenderDepthInfo& depth, PipelineCache::FacePass faces) -> PipelineCache::Pipeline& {
+		return m_context.GetPipelineCache().GetGraphicsPipeline(
 		    buffer, state, std::span {m_targets.colors, m_targets.color_count}, depth, strip_cut, faces, depth_in_shader);
 	};
 	auto& pipeline = get_pipeline(only_back ? back_faces : m_targets.depth,
@@ -1200,6 +1229,7 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 		WarnOnce(warned, "the back faces of a draw with per-face stencil values could not get their own pipeline; they are not drawn");
 		back_pass = nullptr;
 	}
+		FrameDump::LogDraw(DescribeDraw(m_context.GetGraphics(), buffer, draw, state, m_targets, topology, primitive_restart_enable, mesh, emulated_mesh, pipeline, bindings.vertex[0],
 	if (pipeline.pipeline == nullptr) {
 		// Could not be made (reported where it failed): this draw is skipped.
 		m_read_only_depth = {};
@@ -1258,6 +1288,9 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 		                                    index16 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT};
 		list->IASetIndexBuffer(&view);
 	}
+	if (mesh_index_buffer != nullptr) {
+		mesh_index_buffer->Use(buffer, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+	}
 	if (tessellation) {
 		RecordTessPasses(buffer, draw, emit, state, tess, *tess_capture, *tess_hull);
 	}
@@ -1301,6 +1334,8 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 	const uint32_t draw_data[] {
 	    draw.index_count,
 	    static_cast<uint32_t>(emit.vertex_offset), index_source.guest_element_size,
+	    static_cast<uint32_t>(mesh_index_data),
+	    static_cast<uint32_t>(mesh_index_data >> 32u)};
 	static_assert(std::size(draw_data) == IR::PushData::MeshDrawDwordCount);
 	if (mesh && !emulated_mesh) {
 		list->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(std::size(draw_data)), draw_data,
@@ -1348,6 +1383,7 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 			buffer.GlobalMemoryBarrier();
 		}
 		m_read_only_depth = {};
+		LogSnapshot(m_context, m_targets);
 		return;
 	}
 	// An indirect draw: ExecuteIndirect reads the guest's records. A pipeline with spirv_to_dxil's runtime data also takes each
@@ -1383,6 +1419,8 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 		                            D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION,
 		                            D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION,
 		                            1u << 22u,
+		                            static_cast<uint32_t>(mesh_index_data),
+		                            static_cast<uint32_t>(mesh_index_data >> 32u)};
 		ComputeKernels::Bindings records;
 		records.input        = indirect_buffer;
 		records.input_offset = base;
@@ -1488,6 +1526,7 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 		buffer.GlobalMemoryBarrier();
 	}
 	m_read_only_depth = {};
+	LogSnapshot(m_context, m_targets);
 }
 
 } // namespace Libs::Graphics

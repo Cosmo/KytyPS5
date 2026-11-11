@@ -167,6 +167,8 @@ public:
 	// `depth_in_shader`: the draw's viewport depth range leaves 0 to 1 (renderCommands.cpp, DepthRangeInShader): where a geometry
 	// shader can take the draw's stages, the pipeline applies the range in it and clamps depth instead of clipping it
 	// (Pipeline::depth_in_shader).
+	Pipeline& GetGraphicsPipeline(CommandBuffer& command, const DrawRenderState& state,
+	                             std::span<const RenderColorInfo> colors, const RenderDepthInfo& depth,
 	                              uint32_t strip_cut, FacePass faces = FacePass::Guest, bool depth_in_shader = false);
 	// A tessellated draw (ShaderRecompiler::IR::TessEmulation): the capture draw's pipeline (the LS as its vertex stage, points, no
 	// targets) and the hull pass's (the HS as a compute shader). Its domain draw's is GetGraphicsPipeline's, the TES its vertex stage.

@@ -422,6 +422,11 @@ void DefineDescriptors(EmitterState& state) {
 			}
 		}
 	}
+	// Mesh indices can come directly from a draw's buffer descriptor without a guest page table.
+	if (GetHostShaderFeatures().guest_pointer_table && info.uses_device_address &&
+	    state.guest_buffer_table == 0) {
+		DefineGuestBufferTable(state);
+	}
 	// Resident image heaps read their slot words by address too (EmitImageHeapEntry).
 	if (GetHostShaderFeatures().guest_pointer_table && info.uses_image_heap &&
 	    state.guest_buffer_table == 0) {
@@ -902,9 +907,11 @@ void DefineModule(EmitterState& state) {
 	// Guest memory is read through physical storage buffer pointers, or (where the host cannot use
 	// them) through the guest buffer table. Resident image heaps read their slot words the same way;
 	// ray queries read through pointers.
+	const bool reads_address = state.program.info.uses_dma || state.program.info.uses_device_address;
 	const bool physical_pointers =
 	    ((reads_address || state.program.info.uses_image_heap) && state.guest_buffer_table == 0) ||
 	    state.program.info.ray_query;
+	if (reads_address || physical_pointers) {
 		state.builder.RequireCapability(spv::CapabilityInt64);
 	}
 	if (physical_pointers) {

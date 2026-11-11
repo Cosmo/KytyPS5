@@ -443,6 +443,8 @@ void RootLayout::Add(const IR::CompiledShaderInfo& program, bool program_runtime
 	const bool table = ShaderRecompiler::GetHostShaderFeatures().guest_pointer_table;
 	// (Resident image heaps read their slot words by address too.)
 	const bool reads_address = program.info.uses_dma || program.info.uses_device_address || program.info.uses_image_heap;
+	heap_indexing = heap_indexing || (reads_address && !table);
+	guest_table   = guest_table || (reads_address && table);
 	// The lock words of emulated 64-bit image atomics are in the guest buffer table too.
 	if (ShaderRecompiler::GetHostShaderFeatures().image_atomic64_lock) {
 		guest_table = guest_table || std::ranges::any_of(program.info.images, [](const IR::ImageResource& image) { return image.atomic64; });
@@ -1571,6 +1573,8 @@ void PipelineCache::SetOutputState(Stream& stream, const GraphicsKey& key) const
 	}
 }
 
+PipelineCache::Pipeline& PipelineCache::GetGraphicsPipeline(CommandBuffer& command, const DrawRenderState& state,
+                                                            std::span<const RenderColorInfo> colors, const RenderDepthInfo& depth,
                                                             uint32_t strip_cut, FacePass faces, bool depth_in_shader) {
 	KYTY_PROFILER_BLOCK("PipelineCache::GetGraphicsPipeline");
 	const auto  vertex_info   = state.VertexStages();
@@ -1588,6 +1592,7 @@ void PipelineCache::SetOutputState(Stream& stream, const GraphicsKey& key) const
 		programs.pixel = *ps_input_info->stage.module;
 	}
 	GraphicsKey key;
+	key.state = MakeGraphicsPipelineKey(m_graphics, colors, depth, vertex_info, command,
 	                                    ps_input_info, state.topology, state.primitive_restart_enable, vertex_ids, programs.pixel.id);
 	key.depth_stencil   = DepthStencilDesc(depth, key.state.rendering);
 	key.strip_cut       = strip_cut;
