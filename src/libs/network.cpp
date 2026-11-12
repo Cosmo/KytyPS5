@@ -23,6 +23,7 @@
 #endif
 
 #include "common/assert.h"
+#include "kernel/memory.h"
 #include "common/common.h"
 #include "common/emulatorConfig.h"
 #include "common/logging/log.h"
@@ -2501,6 +2502,7 @@ int64_t KYTY_SYSV_ABI Recv(int s, void* buf, uint64_t len, int flags) {
 int64_t KYTY_SYSV_ABI Recvfrom(int s, void* buf, uint64_t len, int flags, void* addr,
                                uint32_t* addrlen) {
 	PRINT_NAME();
+	// Xbox fork (T3): the host writes the received data into these guest buffers; a lazily committed page would fail the call instead of faulting
 
 	LOGF("\t s     = %d\n"
 	     "\t buf   = 0x%016" PRIx64 "\n"

@@ -19,3 +19,9 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | UWP app: running games | The controller works in a game, with rumble, adaptive triggers (on the Impulse Triggers) and haptics; the pipeline cache is saved when a game ends; guest code is executable before it runs; the app restarts itself when host memory sits in a range the game asks for; the guest's red zone is protected | `common/emulatorConfig.cpp`, `common/platform/sysWindowsVirtual.cpp`, `kernel/memory.*`, `libs/audio.cpp`, `libs/controller.*`, `loader/runtimeLinker.cpp` | Series X: games that crashed at start now start; rumble, triggers and haptics work |
 | UWP app: built for the Series X's CPU | The UWP build and the libraries built with it target x86-64-v3 (AVX2, FMA, BMI), tuned for Zen 2, with ThinLTO in release builds. The desktop build is unchanged | `CMakeLists.txt` | PC: the app starts |
 | Xbox builds on GitHub | A workflow, started by hand, builds the Xbox package and publishes it as a release with a title, What's new and the install steps. Packages are signed with a public test key, so each build installs over the last; glslang and AMD's FidelityFX SDK are fetched once and cached | none | Series X: an update installs over an older build and keeps the app's data |
+
+## Memory and the system
+
+| Change | What | Upstream files touched | Checked |
+| --- | --- | --- | --- |
+| Lazy guest memory | Guest memory is reserved and each 64 KiB window committed on first touch, instead of one 13.8 GiB section the Series X cannot reserve; page watchers protect allocation by allocation. Always on in the UWP app, `KYTY_LAZY_MEMORY=1` on the desktop | 13 files in 7 folders | PC and Series X: games run with far less memory committed |

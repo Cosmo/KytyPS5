@@ -45,6 +45,13 @@ constexpr uint64_t REGION_PAGES = REGION_SIZE / PAGE_SIZE;
 	va_end(args);
 	std::fputc('\n', stderr);
 	std::fflush(stderr);
+	// The same in the emulator log (stdout): on the Xbox stderr does not reach it, and the app would end without a word.
+	std::fputs("PageManager fatal: ", stdout);
+	va_start(args, format);
+	std::vfprintf(stdout, format, args);
+	va_end(args);
+	std::fputc('\n', stdout);
+	std::fflush(stdout);
 	std::_Exit(322);
 }
 
@@ -244,6 +251,40 @@ struct PageManager::Impl {
 		release_pending();
 	}
 
+
+	// Xbox fork (T3): after a host copy made protected pages accessible for a moment, give every page the protection it should have now:
+	// the page manager's own state for pages that have watchers (it may have changed while the copy ran), `old_mode` for the others.
+	void RestoreHostProtection(uint64_t vaddr, uint64_t size, Common::VirtualMemory::Mode old_mode) noexcept {
+		const auto begin = Common::AlignDown(vaddr, PAGE_SIZE);
+		const auto end   = Common::AlignUp(vaddr + size, PAGE_SIZE);
+		for (auto chunk_begin = begin; chunk_begin < end;) {
+			const auto chunk_end   = std::min(end, Common::AlignUp(chunk_begin + 1, REGION_SIZE));
+			const auto region_base = Common::AlignDown(chunk_begin, REGION_SIZE);
+			auto*      region      = FindRegion(chunk_begin);
+			if (region == nullptr) {
+				Protect(chunk_begin, chunk_end - chunk_begin, old_mode);
+				chunk_begin = chunk_end;
+				continue;
+			}
+			SpinGuard lock(region->lock);
+			const auto mode_of = [&](uint64_t address) {
+				const auto& page = region->pages[static_cast<size_t>((address - region_base) / PAGE_SIZE)];
+				return (page.write_watchers != 0 || page.access_watchers != 0) ? page.Perms() : old_mode;
+			};
+			auto run_begin = chunk_begin;
+			auto run_mode  = mode_of(chunk_begin);
+			for (auto address = chunk_begin + PAGE_SIZE; address <= chunk_end; address += PAGE_SIZE) {
+				const auto mode = address < chunk_end ? mode_of(address) : run_mode;
+				if (address == chunk_end || mode != run_mode) {
+					Protect(run_begin, address - run_begin, run_mode);
+					run_begin = address;
+					run_mode  = mode;
+				}
+			}
+			chunk_begin = chunk_end;
+		}
+	}
+
 	template <bool track, bool is_read>
 	void UpdatePageWatchers(uint64_t vaddr, uint64_t size) {
 		ValidateRange(vaddr, size);
@@ -273,6 +314,10 @@ static_assert(std::atomic<void*>::is_always_lock_free);
 PageManager::PageManager(): m_impl(std::make_unique<Impl>()) {}
 
 PageManager::~PageManager() = default;
+
+void PageManager::RestoreHostProtection(uint64_t vaddr, uint64_t size, Common::VirtualMemory::Mode old_mode) noexcept {
+	m_impl->RestoreHostProtection(vaddr, size, old_mode);
+}
 
 template <bool track, bool is_read>
 void PageManager::UpdatePageWatchers(uint64_t vaddr, uint64_t size) {
