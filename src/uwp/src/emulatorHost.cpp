@@ -161,6 +161,7 @@ void EmulatorHost::Start(winrt::Windows::UI::Xaml::Controls::SwapChainPanel cons
 		config.console_language          = std::min(settings.console_language, Config::MAX_CONSOLE_LANGUAGE);
 #ifdef KYTY_HAS_FSR
 		config.pssr_upscaler = settings.pssr_upscaler == "FSR" ? Config::PssrUpscaler::FSR : Config::PssrUpscaler::Linear;
+		config.fsr_frame_generation = settings.fsr_frame_generation;
 #endif
 		config.occlusion_queries_enabled = settings.occlusion_queries;
 		config.tessellation_enabled      = settings.tessellation;

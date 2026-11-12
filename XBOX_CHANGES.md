@@ -125,3 +125,4 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | Change | What | Upstream files touched | Checked |
 | --- | --- | --- | --- |
 | D3D12: FSR as the PSSR upscaler | Upstream's PSSR upscaler option on the Xbox: Linear (the default) or FSR 3.1, compiled from the FidelityFX SDK source into the app, one context per PSSR context | `CMakeLists.txt` | No test recorded |
+| D3D12: FSR frame generation | FSR 3.1 frame interpolation adds a frame between two flips when a game flips at half the refresh rate with PSSR; a Testing switch, off by default | `common/emulatorConfig.*`, `presentation/presenter.h`, `presentation/videoOut.cpp`, `presentation/window/swapchain.cpp` | Series X: runs with the switch on |

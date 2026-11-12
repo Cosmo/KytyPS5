@@ -68,6 +68,7 @@ AppSettings LoadSettings() {
 	read("occlusion_queries", settings.occlusion_queries);
 	read("tessellation", settings.tessellation);
 	read("pssr_upscaler", settings.pssr_upscaler);
+	read("fsr_frame_generation", settings.fsr_frame_generation);
 	read("debug_layer", settings.debug_layer);
 	read("game_output", settings.game_output);
 	read("d3d12_selftest", settings.d3d12_selftest);
@@ -122,6 +123,7 @@ void SaveSettings(const AppSettings& settings) {
 	json["occlusion_queries"]      = settings.occlusion_queries;
 	json["tessellation"]           = settings.tessellation;
 	json["pssr_upscaler"] = settings.pssr_upscaler;
+	json["fsr_frame_generation"] = settings.fsr_frame_generation;
 	json["debug_layer"]      = settings.debug_layer;
 	json["game_output"]      = settings.game_output;
 	json["d3d12_selftest"]   = settings.d3d12_selftest;

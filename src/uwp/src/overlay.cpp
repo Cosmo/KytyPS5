@@ -4,6 +4,8 @@
 #include "input.h"
 #include "settings.h"
 
+#include "common/emulatorConfig.h"
+#include "graphics/host_gpu/frameResolution.h"
 #include <windows.h>
 #include <fileapifromapp.h>
 
@@ -78,6 +80,7 @@ constexpr wchar_t OverlayMarkup[] = LR"xaml(
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
           <RowDefinition Height="8" />
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
@@ -90,8 +93,23 @@ constexpr wchar_t OverlayMarkup[] = LR"xaml(
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
+        <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="5" Text="Resolution" Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}" />
+        <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="9" Text="System" Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}" />
+        <!-- Frames made by FSR frame generation per second, and the game's own; shown while its switch is on. -->
+        <TextBlock Typography.NumeralAlignment="Tabular" x:Name="GeneratedLabel" Grid.Row="3" Grid.Column="1" Text="Generated" Visibility="Collapsed" />
+        <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="5" Grid.Column="1" Text="Internal" />
+        <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="6" Grid.Column="1" Text="Scaled" />
+        <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="7" Grid.Column="1" Text="Display" />
+        <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="9" Grid.Column="1" Text="CPU" />
+        <TextBlock Typography.NumeralAlignment="Tabular" Grid.Row="10" Grid.Column="1" Text="Disk" />
         <!-- The game's memory in the swap file (not in RAM), the compressed pool in RAM in front of it (its size and the share of reads it
              served; - without one), and what was written to the file and read back from it. -->
+        <TextBlock Typography.NumeralAlignment="Tabular" x:Name="Generated" Grid.Row="3" Grid.Column="2" Visibility="Collapsed" />
+        <TextBlock Typography.NumeralAlignment="Tabular" x:Name="RenderResolution" Grid.Row="5" Grid.Column="2" />
+        <TextBlock Typography.NumeralAlignment="Tabular" x:Name="OutputResolution" Grid.Row="6" Grid.Column="2" />
+        <TextBlock Typography.NumeralAlignment="Tabular" x:Name="DisplayResolution" Grid.Row="7" Grid.Column="2" />
+        <TextBlock Typography.NumeralAlignment="Tabular" x:Name="Cpu" Grid.Row="9" Grid.Column="2" />
+        <TextBlock Typography.NumeralAlignment="Tabular" x:Name="Disk" Grid.Row="10" Grid.Column="2" />
       </Grid>
     </StackPanel>
   </Border>
@@ -271,6 +289,8 @@ struct GameOverlay::State {
 	xaml::Controls::Grid       graph {nullptr};
 	xaml::Shapes::Line         budget {nullptr};
 	xaml::Shapes::Polyline     frames {nullptr};
+	xaml::Controls::TextBlock  generated_label {nullptr};
+	xaml::Controls::TextBlock  generated {nullptr};
 	xaml::Controls::TextBlock  output_resolution {nullptr};
 	xaml::Controls::TextBlock  render_resolution {nullptr};
 	xaml::Controls::TextBlock  memory {nullptr};
@@ -287,6 +307,7 @@ struct GameOverlay::State {
 	// The process's CPU time (100 ns units) and the time, at the last update.
 	uint64_t                              cpu_time = 0;
 	std::chrono::steady_clock::time_point cpu_time_at;
+		uint64_t                              generated = 0; // frames made by FSR frame generation and shown, so far
 
 	void Update();
 };
@@ -367,6 +388,21 @@ void GameOverlay::State::Update() {
 	}
 }
 
+	const Sample current {std::chrono::steady_clock::now(), EmulatorHost::Get().FramesPresented(), CurrentWorkTotals(), totals,
+	                      Libs::Graphics::FrameResolution::GeneratedFrames()};
+	// FSR frame generation's frames per second, with the game's own (all frames shown less the made ones), while its switch is on.
+	const bool generation = Config::FsrFrameGenerationEnabled();
+	generated_label.Visibility(VisibleIf(generation));
+	generated.Visibility(VisibleIf(generation));
+	if (generation) {
+		const uint64_t made = delta(current.generated, before.generated);
+		if (made == 0) {
+			generated.Text(Libs::Graphics::FrameResolution::LastHadPssr() ? L"–  needs 30 fps" : L"–  needs PSSR");
+		} else {
+			const auto per_second = [seconds](uint64_t count) { return std::lround(static_cast<double>(count) / seconds); };
+			generated.Text(Count(per_second(made)) + L" fps  (game " + Count(per_second(delta(frames, made))) + L")");
+		}
+	}
 	Set(STAT_SWAP_POOL, SwapPoolText(totals, Bytes(totals.pool_bytes)));
 	Set(STAT_COLOR_READBACKS, Formatted(L"%.0f ms/s  (%.0f/s)", rate(Counter::ColorMetadataReadbackNs) / 1e6,
 	                                    rate(Counter::ColorMetadataReadbacks)));
@@ -384,6 +420,8 @@ GameOverlay::GameOverlay(xaml::Controls::Grid const& page, uint32_t index,
 	state.graph            = find(L"Graph").as<xaml::Controls::Grid>();
 	state.budget           = find(L"Budget").as<xaml::Shapes::Line>();
 	state.frames           = find(L"Frames").as<xaml::Shapes::Polyline>();
+	state.generated_label   = find(L"GeneratedLabel").as<xaml::Controls::TextBlock>();
+	state.generated         = find(L"Generated").as<xaml::Controls::TextBlock>();
 	state.output_resolution = find(L"OutputResolution").as<xaml::Controls::TextBlock>();
 	state.render_resolution = find(L"RenderResolution").as<xaml::Controls::TextBlock>();
 	state.swap_pool         = find(L"SwapPool").as<xaml::Controls::TextBlock>();
