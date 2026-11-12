@@ -39,6 +39,8 @@ struct AppSettings {
 	uint32_t guest_commit_limit_mb = 0;
 	// The size of the compressed pool in front of the swap file, in MB; 0: none (Config::SwapPoolMb).
 	uint32_t swap_pool_mb     = 0;
+	// The settings page, Developer: the detailed memory report in the log every 10 seconds (GPU memory by kind, the pager's counters, the game's memory
+	// ranges; Config::GpuMemoryLog). Off: short lines only.
 	// Debugging the pager, only in the file: the limit of the app's memory in MB for the pager instead of the OS's (a PC has none to speak of). 0: the OS's.
 	uint32_t app_memory_limit_mb = 0;
 };

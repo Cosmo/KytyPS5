@@ -1678,7 +1678,12 @@ public:
 				                             counters.written.load()};
 				const auto     seconds    = std::chrono::duration<double>(now - last_report).count();
 				const uint64_t page_ins   = current[3] - previous[3];
+				const auto     gigabytes  = [](uint64_t bytes) { return static_cast<double>(bytes) / static_cast<double>(uint64_t {1} << 30u); };
+				// What a person reads: the swap file and its traffic.
 				Log::WriteToConsoleAndLog(fmt::format(
+				    "Swap: {:.1f} GB in RAM (limit {:.1f} GB), {:.1f} GB in the file; last {:.0f} s: {} MB out, {} MB in{}\n", gigabytes(resident()),
+				    gigabytes(effective), gigabytes(evicted_now * kWindow), seconds, (current[5] - previous[5]) >> 20u, (page_ins * kWindow) >> 20u,
+				    page_ins != 0 ? fmt::format(" ({:.1f} ms each)", static_cast<double>(current[4] - previous[4]) / 1e6 / static_cast<double>(page_ins)) : std::string()));
 				if (m_pager_store->pool_read != nullptr && counters.pool_raw.load() != 0) {
 					// The compressed pool.
 					static uint64_t last_pool[4] = {};
@@ -1701,6 +1706,27 @@ public:
 					}
 					last_private = made_private;
 				}
+				// Problems, only when there were some.
+				const uint64_t problems[4] = {counters.errors.load(), counters.torn.load(), counters.corrupt.load(), counters.emergency.load()};
+				std::string    problem_text;
+				const char*    problem_names[4] = {"errors", "torn windows", "corrupt windows", "windows evicted on a failed commit"};
+				for (int i = 0; i < 4; i++) {
+					if (problems[i] != previous_problems[i]) {
+						problem_text += fmt::format("{}{} {}", problem_text.empty() ? "" : ", ", problems[i] - previous_problems[i], problem_names[i]);
+					}
+				}
+				if (!problem_text.empty()) {
+					Log::WriteToConsoleAndLog(fmt::format("Swap problems in the last {:.0f} s: {}\n", seconds, problem_text));
+				}
+				std::copy(std::begin(problems), std::end(problems), std::begin(previous_problems));
+				// Everything, with the developer setting's memory report.
+				if (Config::GpuMemoryLog()) {
+					Log::WriteToConsoleAndLog(fmt::format(
+					    "pager: resident {} MB of {} MB, {} windows in the store ({} MB); last {:.0f} s: swept {}, evicted {} ({:.0f} MB/s written), aborted {}, paged in {} (avg {:.0f} us), "
+					    "store reads {}, errors {}, torn {}, corrupt {}, evicted on a failed commit {}, app memory {} of {} MB, views {} (turned private {})\n",
+					    resident() >> 20u, effective >> 20u, evicted_now, (evicted_now * kWindow) >> 20u, seconds, current[0] - previous[0], current[1] - previous[1],
+					    static_cast<double>(current[5] - previous[5]) / 1048576.0 / seconds, current[2] - previous[2], page_ins,
+					    page_ins != 0 ? static_cast<double>(current[4] - previous[4]) / 1000.0 / static_cast<double>(page_ins) : 0.0, counters.read_hits.load(), counters.errors.load(), counters.torn.load(), counters.corrupt.load(), counters.emergency.load(), Config::AppMemoryUsage() >> 20u, app_limit >> 20u, Xbox::Lazy::GetCounters().views.load(), counters.privatized.load()));
 					static uint64_t last_choice[9] = {};
 					const uint64_t  choice[9] = {counters.returns_5s.load(), counters.returns_30s.load(), counters.zero_windows.load(), counters.fault_wait_ns.load(),
 					                             counters.emergency.load(),  counters.read_hits.load(),   counters.read_ns.load(),      counters.promoted.load(),
@@ -1717,8 +1743,15 @@ public:
 					    static_cast<double>(choice[3] - last_choice[3]) / 1e6 / seconds, choice[4] - last_choice[4], choice[5] - last_choice[5],
 					    static_cast<double>(choice[6] - last_choice[6]) / 1e6 / seconds, choice[7] - last_choice[7]));
 					std::copy(std::begin(choice), std::end(choice), std::begin(last_choice));
+					Log::WriteToConsoleAndLog(GuestPrivateMemoryReport());
+				}
 				std::copy(std::begin(current), std::end(current), std::begin(previous));
 				last_report = now;
+				// The game's code and stacks, when they changed.
+				if (auto game_memory = GuestPrivateMemorySummary(); game_memory != last_game_memory) {
+					Log::WriteToConsoleAndLog(game_memory);
+					last_game_memory = std::move(game_memory);
+				}
 			}
 		}
 		return std::any_of(m_owned.begin(), m_owned.end(), [vaddr, size](const auto& range) {
