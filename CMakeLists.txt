@@ -450,6 +450,9 @@ if(KYTY_BUILD_UWP)
 	# The tessellation emulation's tessellator (ShaderRecompiler::IR::TessEmulation).
 	add_gpu_blit_shader(gpu_tess_tessellate gpu_tess_tessellate.comp)
 	add_gpu_blit_shader(gpu_tess_scan gpu_tess_scan.comp)
+	# AMD FidelityFX FSR 1 (3rdparty/fidelityfx-fsr, MIT) in the D3D12 presenter.
+	add_gpu_blit_shader(gpu_blit_fsr1_easu gpu_blit_fsr1_easu.frag "-I${KYTY_THIRD_PARTY_DIR}/fidelityfx-fsr")
+	add_gpu_blit_shader(gpu_blit_fsr1_rcas gpu_blit_fsr1_rcas.frag "-I${KYTY_THIRD_PARTY_DIR}/fidelityfx-fsr")
 endif()
 if(KYTY_GPU_BACKEND STREQUAL "D3D12")
 	# Color clears selected on the GPU, drawn where predication does not work (D3D12 BlitHelper::ClearSelected).

@@ -69,6 +69,7 @@ AppSettings LoadSettings() {
 	read("tessellation", settings.tessellation);
 	read("pssr_upscaler", settings.pssr_upscaler);
 	read("fsr_frame_generation", settings.fsr_frame_generation);
+	read("fsr1_upscaling", settings.fsr1_upscaling);
 	read("debug_layer", settings.debug_layer);
 	read("game_output", settings.game_output);
 	read("d3d12_selftest", settings.d3d12_selftest);
@@ -124,6 +125,7 @@ void SaveSettings(const AppSettings& settings) {
 	json["tessellation"]           = settings.tessellation;
 	json["pssr_upscaler"] = settings.pssr_upscaler;
 	json["fsr_frame_generation"] = settings.fsr_frame_generation;
+	json["fsr1_upscaling"] = settings.fsr1_upscaling;
 	json["debug_layer"]      = settings.debug_layer;
 	json["game_output"]      = settings.game_output;
 	json["d3d12_selftest"]   = settings.d3d12_selftest;

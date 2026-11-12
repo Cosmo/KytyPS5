@@ -132,6 +132,9 @@ PssrUpscaler GetPssrUpscaler() {
 bool FsrFrameGenerationEnabled() {
 }
 
+uint32_t GetFsr1Upscaling() {
+}
+
 const std::filesystem::path& GetDlssFolder() {
 	return g_config->dlss_folder;
 }

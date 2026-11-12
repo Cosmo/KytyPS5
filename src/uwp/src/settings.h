@@ -74,6 +74,8 @@ struct AppSettings {
 	// FSR 3.1, built from the FidelityFX SDK's MIT source). Linear.
 	std::string pssr_upscaler = "Linear";
 	bool fsr_frame_generation = false;
+	// "High" sharpness. Off.
+	std::string fsr1_upscaling = "Off";
 	bool gpu_memory_savings   = true;
 	// The size of the compressed pool in front of the swap file, in MB; 0: none (Config::SwapPoolMb).
 	uint32_t swap_pool_mb     = 0;

@@ -16,6 +16,7 @@ namespace Detail {
 inline std::atomic<uint64_t> g_render {0};      // the frame being drawn: width << 32 | height
 inline std::atomic<uint64_t> g_last_output {0}; // the last flipped frame
 inline std::atomic<uint64_t> g_last_render {0};
+inline std::atomic<bool>     g_fsr1 {false};    // the last picture was scaled with FSR 1 (D3D12 presenter)
 inline std::atomic<bool>     g_fsr {false};     // the frame being drawn was upscaled by FSR (PSSR)
 inline std::atomic<bool>     g_last_fsr {false};
 inline std::atomic<bool>     g_pssr {false};    // the frame being drawn asked for PSSR
@@ -66,6 +67,14 @@ inline void NoteGeneratedFrame() {
 // The game's PSSR request was upscaled by FSR (the D3D12 renderer).
 inline void NoteFsrUpscale() {
 	Detail::g_fsr.store(true, std::memory_order_relaxed);
+}
+
+// Whether the presenter scaled the game's last picture with FSR 1 (only when it is on and the picture is smaller than its place on the screen).
+inline void NoteFsr1(bool used) {
+	Detail::g_fsr1.store(used, std::memory_order_relaxed);
+}
+[[nodiscard]] inline bool Fsr1Used() {
+	return Detail::g_fsr1.load(std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline Sizes Last() {

@@ -163,6 +163,7 @@ void EmulatorHost::Start(winrt::Windows::UI::Xaml::Controls::SwapChainPanel cons
 		config.pssr_upscaler = settings.pssr_upscaler == "FSR" ? Config::PssrUpscaler::FSR : Config::PssrUpscaler::Linear;
 		config.fsr_frame_generation = settings.fsr_frame_generation;
 #endif
+		config.fsr1_upscaling = settings.fsr1_upscaling == "High" ? 3 : settings.fsr1_upscaling == "Medium" ? 2 : settings.fsr1_upscaling == "Low" ? 1 : 0;
 		config.occlusion_queries_enabled = settings.occlusion_queries;
 		config.tessellation_enabled      = settings.tessellation;
 		config.vulkan_validation_enabled = settings.debug_layer; // the D3D12 debug layer
