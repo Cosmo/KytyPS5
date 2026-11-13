@@ -1,0 +1,201 @@
+name: Xbox build
+
+# Builds the UWP app's package for the Xbox Series X|S in Developer Mode (src/uwp/README.md) and publishes it as a release
+# with the install steps, and a title and a What's new section when given. It runs only when started: Actions > Xbox build > Run
+# workflow, on a branch.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Publish the package as a release (otherwise it is only a download of this run)
+        type: boolean
+        default: true
+      title:
+        description: "The release's title, for example what is new (empty: KytyPS5 for Xbox <version>)"
+        type: string
+        required: false
+      whats_new:
+        description: "What's new, for the top of the release notes: points separated by | (empty: no What's new)"
+        type: string
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  xbox:
+    name: Xbox package
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 330
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      # The patches are applied to files exactly as they are in the repository.
+      - name: Git settings
+        run: git config --global core.autocrlf false
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # Everything the build downloads or makes lives outside the checkout, which stays clean (a build from a changed tree keeps no
+      # pipeline cache).
+      - name: Folders
+        run: |
+          $deps = "$env:RUNNER_TEMP\deps"
+          New-Item -ItemType Directory "$deps\nuget" -Force | Out-Null
+          "KYTY_DEPS=$deps" >> $env:GITHUB_ENV
+          "KYTY_UWP_BUILD=$env:RUNNER_TEMP\uwp" >> $env:GITHUB_ENV
+          "KYTY_SPIRV_TO_DXIL_ROOT=$deps\spirv_to_dxil" >> $env:GITHUB_ENV
+          "KYTY_FSR_SDK_ROOT=$deps\fidelityfx-sdk" >> $env:GITHUB_ENV
+          "KYTY_WINPTHREAD_DLL=C:\msys64\ucrt64\bin\libwinpthread-1.dll" >> $env:GITHUB_ENV
+
+      - name: Cache spirv_to_dxil
+        id: spirv-to-dxil-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\deps\spirv_to_dxil
+          key: spirv_to_dxil-windows-2025-vs2026-${{ hashFiles('3rdparty/spirv_to_dxil/*') }}
+
+      # Mesa's spirv_to_dxil with Kyty's patch, as 3rdparty/spirv_to_dxil/README.md describes (the commit is taken from there).
+      - name: Build spirv_to_dxil
+        if: steps.spirv-to-dxil-cache.outputs.cache-hit != 'true'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $commit = [regex]::Match((Get-Content 3rdparty\spirv_to_dxil\README.md -Raw), 'commit `([0-9a-f]{40})`').Groups[1].Value
+          if (-not $commit) { throw 'no Mesa commit in 3rdparty/spirv_to_dxil/README.md' }
+          $mesa = "$env:RUNNER_TEMP\mesa"
+          git init -q $mesa
+          git -C $mesa fetch -q --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git $commit
+          git -C $mesa checkout -q FETCH_HEAD
+          git -C $mesa apply "$env:GITHUB_WORKSPACE\3rdparty\spirv_to_dxil\spirv_to_dxil.patch"
+          python -m pip install --quiet meson==1.12.1 mako pyyaml packaging
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
+          meson setup "$mesa\build" $mesa --backend=ninja -Dbuildtype=release `
+            -Db_ndebug=true -Db_vscrt=mt -Dplatforms=windows -Dgallium-drivers= -Dvulkan-drivers=microsoft-experimental `
+            -Dspirv-to-dxil=true -Dllvm=disabled -Dglx=disabled -Degl=disabled -Dgbm=disabled `
+            -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Dspirv-tools=disabled -Dbuild-tests=false `
+            -Dvideo-codecs= -Dmin-windows-version=10 -Dzlib=disabled -Dzstd=disabled
+          ninja -C "$mesa\build" src/microsoft/spirv_to_dxil/spirv_to_dxil.dll
+          $root = $env:KYTY_SPIRV_TO_DXIL_ROOT
+          New-Item -ItemType Directory "$root\include", "$root\lib", "$root\bin" -Force | Out-Null
+          Copy-Item "$mesa\src\microsoft\spirv_to_dxil\spirv_to_dxil.h", "$mesa\src\microsoft\compiler\dxil_versions.h" "$root\include"
+          Copy-Item "$mesa\build\src\microsoft\spirv_to_dxil\spirv_to_dxil.lib" "$root\lib"
+          Copy-Item "$mesa\build\src\microsoft\spirv_to_dxil\spirv_to_dxil.dll" "$root\bin"
+
+      # AMD's FidelityFX SDK v1.1.4 source (MIT) for FSR: the archive that src/uwp/fidelityfx.cmake names, with the same checksum. Only its
+      # sdk folder and license are kept (not AMD's prebuilt DLLs), and the cache saves the 200 MB download on later runs.
+      - name: Cache FidelityFX SDK
+        id: fidelityfx-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\deps\fidelityfx-sdk
+          key: fidelityfx-sdk-v1.1.4-9a19e1f20bf269163f052186ed563209c5a1d0f7b1cf7e567e643dee6cc61179
+
+      - name: FidelityFX SDK
+        if: steps.fidelityfx-cache.outputs.cache-hit != 'true'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $zip = "$env:RUNNER_TEMP\fidelityfx-sdk.zip"
+          Invoke-WebRequest https://codeload.github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/zip/refs/tags/v1.1.4 -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '9a19e1f20bf269163f052186ed563209c5a1d0f7b1cf7e567e643dee6cc61179') { throw 'FidelityFX SDK: unexpected download' }
+          $unpacked = "$env:RUNNER_TEMP\fidelityfx"
+          New-Item -ItemType Directory $unpacked -Force | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -xf $zip -C $unpacked
+          $source = (Get-ChildItem $unpacked -Directory | Select-Object -First 1).FullName
+          New-Item -ItemType Directory $env:KYTY_FSR_SDK_ROOT -Force | Out-Null
+          Copy-Item "$source\LICENSE.txt" $env:KYTY_FSR_SDK_ROOT
+          Copy-Item "$source\sdk" $env:KYTY_FSR_SDK_ROOT -Recurse
+          if (-not (Test-Path "$env:KYTY_FSR_SDK_ROOT\sdk\tools\binary_store\FidelityFX_SC.exe")) { throw 'FidelityFX SDK: no shader compiler' }
+
+      - name: WinUI 2 packages
+        run: |
+          foreach ($package in @(@('Microsoft.UI.Xaml', '2.8.7'), @('Microsoft.Web.WebView2', '1.0.2849.39'))) {
+            $name, $version = $package
+            $zip = "$env:RUNNER_TEMP\$name.$version.zip"
+            Invoke-WebRequest "https://www.nuget.org/api/v2/package/$name/$version" -OutFile $zip
+            Expand-Archive $zip "$env:KYTY_DEPS\nuget\$($name.ToLower()).$version"
+          }
+
+      # The UCRT build of libwinpthread-1.dll, from the MSYS2 that the runner has.
+      - name: libwinpthread
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          C:\msys64\usr\bin\bash.exe -lc 'pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-libwinpthread'
+          if (-not (Test-Path $env:KYTY_WINPTHREAD_DLL)) { throw "missing $env:KYTY_WINPTHREAD_DLL" }
+
+      # The build only runs glslang's compiler, so it comes ready-made from Khronos. (Built with vcpkg it took 16 minutes, and as GitHub's caches
+      # are per branch, every new series built it again.)
+      - name: glslang
+        run: |
+          $zip = "$env:RUNNER_TEMP\glslang.zip"
+          Invoke-WebRequest https://github.com/KhronosGroup/glslang/releases/download/16.6.0/glslang-16.6.0-windows-x86_64-release.zip -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '82bf434e69b9bb4829de7e2b4bc2c5e7a7861e53d66cf75e5cc70f5f694a8d9b') { throw 'glslang: unexpected download' }
+          Expand-Archive $zip "$env:RUNNER_TEMP\glslang"
+          (Get-ChildItem "$env:RUNNER_TEMP\glslang" -Recurse -Filter glslang.exe | Select-Object -First 1).DirectoryName >> $env:GITHUB_PATH
+
+      - name: Configure
+        run: .\src\uwp\uwp.ps1 configure
+
+      - name: Build
+        run: .\src\uwp\uwp.ps1 build
+
+      - name: Package
+        id: package
+        run: |
+          .\src\uwp\uwp.ps1 package
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $out = "$env:KYTY_UWP_BUILD\uwp-package"
+          $msix = Get-Item "$out\*.msix"
+          $version = [regex]::Match($msix.Name, '_(\d+\.\d+\.\d+\.\d+)_x64\.msix$').Groups[1].Value
+          $zip = "$env:RUNNER_TEMP\KytyPS5-Xbox-$version.zip"
+          Compress-Archive -Path $msix.FullName, "$out\Dependencies" -DestinationPath $zip
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: KytyPS5-Xbox-${{ steps.package.outputs.version }}
+          path: ${{ runner.temp }}\uwp\uwp-package\
+          if-no-files-found: error
+
+      - name: Release
+        if: inputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+          ZIP: ${{ steps.package.outputs.zip }}
+          # The inputs reach the script as variables, never as its text.
+          TITLE: ${{ inputs.title }}
+          WHATS_NEW: ${{ inputs.whats_new }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $source = "https://github.com/$env:GITHUB_REPOSITORY/blob/$env:GITHUB_SHA"
+          $notes = @"
+
+          **Install**
+          1. Unzip on a PC.
+          2. Device Portal → **Add** → the ``.msix`` and both files in ``Dependencies``.
+          3. Dev Home: set the app's type to **Game**.
+
+          Installs over earlier builds and keeps your data.
+          "@
+          # What's new above it: Markdown as given when it has line breaks (from gh workflow run), else points separated by |.
+          $whats_new = "$env:WHATS_NEW".Trim()
+          if ($whats_new -and -not $whats_new.Contains("`n")) {
+            $whats_new = ($whats_new -split '\s*\|\s*' | Where-Object { $_ } | ForEach-Object { "- $_" }) -join "`n"
+          }
+          if ($whats_new) {
+            $notes = "**What's new**`n$whats_new`n`n---`n`n" + $notes
+          }
+          $title = "$env:TITLE".Trim()
+          if (-not $title) {
+            $title = "KytyPS5 for Xbox $env:VERSION"
+          }
+          Set-Content "$env:RUNNER_TEMP\notes.md" $notes -Encoding utf8NoBOM
+          gh release create "xbox-$env:VERSION" $env:ZIP --target $env:GITHUB_SHA --title $title --notes-file "$env:RUNNER_TEMP\notes.md"
