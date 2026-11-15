@@ -161,6 +161,28 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 
 		}
 	}
+		    IsXbox() ? Paragraphs {L"The refresh rate the console reports to games. Most games are made for 60 Hz.",
+		                           L"At 120 Hz, games with a 120 Hz mode switch to it, but the Xbox in Dev Mode shows at most 60 pictures a second, whatever your "
+		                           L"TV is set to."}
+#ifdef KYTY_HAS_FSR
+	constexpr bool frame_generation = true;
+#else
+	constexpr bool frame_generation = false;
+#endif
+	if (!IsXbox() || frame_generation) {
+		heading(picture, L"Frame rate");
+	}
+	// V-Sync is the PC's: on the Xbox the games' clock keeps the TV's pace (EmulatorHost::Start), and frames are shown as soon as they're ready.
+	if (!IsXbox()) {
+		AddSwitch(
+		    picture, explanation, L"V-Sync", settings.vsync,
+		    [state, save](bool on) {
+			    state->settings.vsync = on;
+			    save();
+		    },
+		    {L"Syncs each frame to the display's refresh for smooth, even motion, at the cost of slightly higher input latency.",
+		     L"When off, frames are shown as soon as they're ready, with lower latency."});
+	}
 	auto user_name = page.FindName(L"UserName").as<xaml::Controls::TextBox>();
 	user_name.Text(winrt::to_hstring(settings.user_name));
 		save();
