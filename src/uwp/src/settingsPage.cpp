@@ -79,6 +79,7 @@ constexpr wchar_t SettingsMarkup[] = LR"xaml(
   </Grid.RowDefinitions>
                  Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
 
+enum class ControllerPage { Players, Servers, Feedback, Motion };
 struct SettingsState {
 };
 
@@ -185,6 +186,33 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		     L"When off, frames are shown as soon as they're ready, with lower latency."});
 	}
 
+	constexpr wchar_t ROTATE_SYMBOL[] = {0xE7AD, 0};
+	const auto        motion_entry    = MakeEntry(ROTATE_SYMBOL, L"Motion sensors", [open_page] { open_page(ControllerPage::Motion); });
+	for (const auto& entry: {players_entry, servers_entry, feedback_entry, motion_entry, layout_entry}) {
+	const auto place_entries = [players_entry, servers_entry, feedback_entry, motion_entry, layout_entry](bool dsu) {
+		shown.push_back(motion_entry);
+		             which == ControllerPage::Players   ? L"Players"
+		             : which == ControllerPage::Servers ? L"Remote Controllers"
+		             : which == ControllerPage::Motion  ? L"Motion sensors"
+		                                                : L"Feedback and audio");
+		} else if (which == ControllerPage::Motion) {
+			const auto stick = AddColumn(columns, L"Right stick");
+			AddChoice(
+			    stick, detail_text, L"Right stick up", std::vector<std::wstring> {L"Tips back", L"Tips forward"},
+			    state->settings.motion_stick_up_forward ? 1 : 0,
+			    [state, save](size_t index) {
+				    state->settings.motion_stick_up_forward = index == 1;
+				    save();
+			    },
+			    {L"With View held, the right stick moves the motion sensors, as if you tilted a DualSense.",
+			     L"Back suits games that aim up when you tilt the controller toward you. Forward suits games you steer by tipping it, such "
+			     L"as rolling a ball. Applies when a game starts."});
+	const auto close_page = [state, show_page, main_view, page_title, detail, columns, detail_text, players_entry, servers_entry, feedback_entry,
+	                         motion_entry] {
+		(closed == ControllerPage::Players   ? players_entry
+		 : closed == ControllerPage::Servers ? servers_entry
+		 : closed == ControllerPage::Motion  ? motion_entry
+		                                     : feedback_entry)
 
 	auto user_name = page.FindName(L"UserName").as<xaml::Controls::TextBox>();
 	user_name.Text(winrt::to_hstring(settings.user_name));
