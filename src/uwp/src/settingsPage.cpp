@@ -1,6 +1,7 @@
 #include "settingsPage.h"
 
 #include "fileAccess.h"
+#include "folderPanel.h"
 #include "input.h"
 #include "settings.h"
 #include "trophiesPage.h"
@@ -18,6 +19,8 @@
 
 #include <algorithm>
 #include <array>
+#include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -79,6 +82,13 @@ constexpr wchar_t SettingsMarkup[] = LR"xaml(
     <RowDefinition Height="*" />
   </Grid.RowDefinitions>
                  Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
+            <!-- A menu where there is more than one way to choose (the Xbox's Development Files), else the picker at once. -->
+            <DropDownButton x:Name="AddFolderMenu" Content="Add folder" Visibility="Collapsed" />
+            <!-- As a game folder's row: the path, its state under it. -->
+            <StackPanel>
+              <TextBlock x:Name="UserDataPath" TextWrapping="Wrap" />
+              <TextBlock x:Name="UserDataStatus" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+            <DropDownButton x:Name="ChooseUserData" Content="Choose folder" />
             <!-- Where the games' compiled shaders and pipelines go, as the data folder's row. -->
             <TextBlock Text="Shader cache" Style="{StaticResource BodyTextBlockStyle}" Margin="0,24,0,-8" />
             <StackPanel>
@@ -95,13 +105,23 @@ constexpr wchar_t SettingsMarkup[] = LR"xaml(
 
 enum class ControllerPage { Players, Servers, Feedback, Motion };
 struct SettingsState {
+	// Back for the Development Files panel while it shows (ShowDevelopmentFilesPanel); false once it went.
+	std::function<bool()> folder_back;
 	xaml::Controls::TextBlock shader_cache_path {nullptr};
 	xaml::Controls::TextBlock shader_cache_status {nullptr};
 };
 
 void ListFolders(const std::shared_ptr<SettingsState>& state);
 
+// The data folder when none is chosen: the app's own folder, which on the Xbox is on the console's internal drive.
+const wchar_t* DefaultDataFolderName() {
+	return IsXbox() ? L"Internal storage" : L"Default folder";
+}
+
+	// No empty line under the path when there is nothing to say.
+	status.Visibility(path.empty() ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
 	if (path.empty()) {
+		path_text.Text(DefaultDataFolderName());
 		return;
 	}
 }
@@ -119,6 +139,7 @@ void ShowShaderCache(const std::shared_ptr<SettingsState>& state) {
 	}
 }
 
+void AddGameFolder(const std::shared_ptr<SettingsState>& state, const std::filesystem::path& path) {
 	auto& folders = state->settings.game_folders;
 	if (std::find(folders.begin(), folders.end(), path) == folders.end()) {
 		folders.push_back(path);
@@ -126,6 +147,17 @@ void ShowShaderCache(const std::shared_ptr<SettingsState>& state) {
 		state->folders_changed = true;
 		ListFolders(state);
 	}
+}
+
+// The system's folder picker.
+winrt::fire_and_forget AddFolder(std::shared_ptr<SettingsState> state) {
+	winrt::Windows::Storage::Pickers::FolderPicker picker;
+	picker.FileTypeFilter().Append(L"*");
+	const auto folder = co_await picker.PickSingleFolderAsync();
+	if (folder == nullptr || folder.Path().empty()) {
+		co_return;
+	}
+	AddGameFolder(state, std::filesystem::path(std::wstring(folder.Path())));
 }
 
 // A row per game folder: the path, whether the app may read it, and Remove.
@@ -308,13 +340,64 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		     L"A bigger pool holds more, but leaves the game less RAM. Takes effect the next time a game starts."});
 	}
 
+	// Storage: game folders, and the data folder. Where the Xbox's Development Files can be read (the system's folder picker doesn't show it),
+	// Add folder opens a menu: the picker (File Explorer, as the Xbox shows it) or a panel with Development Files' folders. Choose folder always
+	// does, as it also goes back to the default folder.
 	ListFolders(state);
+	const bool development_files = IsXbox() && DevelopmentFilesReadable();
+	const auto picker_name       = IsXbox() ? L"File Explorer" : L"Browse";
+	const auto menu = [](std::vector<std::pair<std::wstring, std::function<void()>>> items) {
+		xaml::Controls::MenuFlyout flyout;
+		flyout.Placement(xaml::Controls::Primitives::FlyoutPlacementMode::BottomEdgeAlignedLeft);
+		for (auto& [text, chosen]: items) {
+			xaml::Controls::MenuFlyoutItem item;
+			item.Text(text);
+			item.Click([chosen = std::move(chosen)](auto const&, auto const&) { chosen(); });
+			flyout.Items().Append(item);
+		}
+		return flyout;
+	};
+	// The Development Files panel over the page; the focus returns to `button` when it goes.
+	const auto show_panel = [state, weak_page = winrt::make_weak(page)](winrt::weak_ref<xaml::Controls::Control> const& button, std::wstring caption,
+	                                                                    bool count_games, std::function<void(const std::filesystem::path&)> chosen) {
+		const auto shown = weak_page.get();
+		if (shown == nullptr) {
+			return;
+		}
+		state->folder_back = ShowDevelopmentFilesPanel(shown, {std::move(caption), count_games, std::move(chosen), [button] {
+			                                                       if (const auto control = button.get()) {
+				                                                       control.Focus(xaml::FocusState::Keyboard);
+			                                                       }
+		                                                       }});
+	};
+
+	auto add_folder      = page.FindName(L"AddFolder").as<xaml::Controls::Button>();
+	auto add_folder_menu = page.FindName(L"AddFolderMenu").as<xaml::Controls::DropDownButton>();
+	if (development_files) {
+		add_folder.Visibility(xaml::Visibility::Collapsed);
+		add_folder_menu.Visibility(xaml::Visibility::Visible);
+		const auto button = winrt::make_weak(add_folder_menu.as<xaml::Controls::Control>());
+		add_folder_menu.Flyout(menu({{picker_name, [state] { AddFolder(state); }},
+		                             {L"Development Files", [show_panel, state, button] {
+			                              show_panel(button, L"Add folder", true, [state](const std::filesystem::path& folder) { AddGameFolder(state, folder); });
+		                              }}}));
+	}
+	Paragraphs game_folders_help = {
+	if (development_files) {
+		game_folders_help.emplace_back(L"Development Files is the folder the Device Portal's File explorer copies files into.");
+	}
+	Explain(add_folder_menu, explanation, game_folders_help);
 
 	state->user_data_path   = page.FindName(L"UserDataPath").as<xaml::Controls::TextBlock>();
 	state->user_data_status = page.FindName(L"UserDataStatus").as<xaml::Controls::TextBlock>();
 	ShowUserData(state);
+	auto choose_user_data = page.FindName(L"ChooseUserData").as<xaml::Controls::DropDownButton>();
 		SaveSettings(state->settings);
 		ShowUserData(state);
+	choose_user_data.Flyout(menu(std::move(data_choices)));
+	    std::wstring(L"If the folder can't be written when a game starts, for example when the drive is not plugged in, that game uses ") +
+	        (IsXbox() ? L"internal storage." : L"the default folder.")};
+
 	// The shader cache, written as the user's data: the same choices as the data folder.
 	state->shader_cache_path   = page.FindName(L"ShaderCachePath").as<xaml::Controls::TextBlock>();
 	state->shader_cache_status = page.FindName(L"ShaderCacheStatus").as<xaml::Controls::TextBlock>();
@@ -339,6 +422,14 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	         std::wstring(L"If the folder can't be written when a game starts, that game uses ") +
 	             (IsXbox() ? L"internal storage." : L"the default folder.")});
 
+	// A heading above the focused row comes into view with it: scrolled down, the page left "Game folders" cut in half at the top even with
+	// the first game folder's Remove in focus.
+	page.FindName(L"Storage").as<xaml::UIElement>().BringIntoViewRequested([](auto const&, xaml::BringIntoViewRequestedEventArgs const& args) {
+		auto target = args.TargetRect();
+		target.Y -= 48;
+		target.Height += 48;
+		args.TargetRect(target);
+	});
 	AddSwitch(
 	    testing, explanation, L"Hardware video decoding", settings.video_hardware_decode,
 	    [state, save](bool on) {
@@ -416,6 +507,13 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 
 	    {L"The console's own settings: the user's name, the language, the intro logos and the home screen music."},
 	// Back: B, Escape or the window's back button (shown while the page is open).
+		if (state->folder_back) {
+			const auto back = state->folder_back; // (a copy: going back may end the panel)
+			if (back()) {
+				return;
+			}
+			state->folder_back = nullptr;
+		}
 		if (!state->left) {
 			state->left = true;
 			state->back(state->folders_changed);
