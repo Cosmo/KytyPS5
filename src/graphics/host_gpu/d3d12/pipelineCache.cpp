@@ -1071,6 +1071,7 @@ PipelineCache::Pipeline& PipelineCache::GetComputePipeline(const ShaderComputeIn
 PipelineCache::Pipeline& PipelineCache::GetMeshComputePipeline(const ShaderVertexInputInfo& vertex_info,
                                                                const CompiledProgram&       program) {
 	// (Translate locks the cache itself.)
+	const auto* shader_ptr = Translate(program, ShaderType::Mesh);
 	static const Shader skipped;
 	const auto&         shader = shader_ptr != nullptr ? *shader_ptr : skipped;
 	Common::LockGuard   lock(m_mutex);
@@ -1298,6 +1299,11 @@ PipelineCache::CreateGraphicsPipeline(const GraphicsKey& key, const ShaderVertex
 	SetOutputState(stream, key);
 	stream.input_layout.value = {elements.data(), static_cast<UINT>(elements.size())};
 	stream.strip_cut.value    = static_cast<D3D12_INDEX_BUFFER_STRIP_CUT_VALUE>(key.strip_cut);
+	// An emulated mesh program's draw takes the primitives it outputs (RecordEmulatedMeshDraw), not the guest's input topology.
+	const auto emulated_topology = vs_input_info.mesh.output_primitive_size == 1u ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT
+	                               : vs_input_info.mesh.output_primitive_size == 2u ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE
+	                                                                                : D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+	                            : emulated                 ? emulated_topology
 
 	const auto loaded_before = m_loaded_pipelines;
 	pipeline->pipeline = LoadOrCreate(GraphicsPipelineName(stream, elements, root_layout_hash),

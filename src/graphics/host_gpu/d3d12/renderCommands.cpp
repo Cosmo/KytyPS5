@@ -426,6 +426,9 @@ void RenderExecutor::RecordEmulatedMeshDraw(CommandBuffer&                 buffe
 	    std::min<uint64_t>({groups, std::max<uint64_t>(1, budget / chunk_instances_max), MaxDispatch}));
 
 	const auto& compute_layout = compute.layout;
+	list->IASetPrimitiveTopology(primitive_size == 1u   ? D3D_PRIMITIVE_TOPOLOGY_POINTLIST
+	                             : primitive_size == 2u ? D3D_PRIMITIVE_TOPOLOGY_LINELIST
+	                                                    : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
 	uint32_t parameters[IR::MeshEmulation::DrawDwordCount] {};
 	std::ranges::copy(draw_data, parameters);
@@ -462,6 +465,7 @@ void RenderExecutor::RecordEmulatedMeshDraw(CommandBuffer&                 buffe
 			m_mesh_records->Use(buffer, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 			m_mesh_indices->Use(buffer, D3D12_RESOURCE_STATE_INDEX_BUFFER);
 			list->SetGraphicsRootShaderResourceView(graphics.layout.MeshScratchParameter(), records);
+			const auto                     index_count = chunk_groups * chunk_instances * primitive_slots * primitive_size;
 			const D3D12_INDEX_BUFFER_VIEW  view {indices, static_cast<UINT>(index_count * sizeof(uint32_t)),
 			                                     DXGI_FORMAT_R32_UINT};
 			list->IASetIndexBuffer(&view);
