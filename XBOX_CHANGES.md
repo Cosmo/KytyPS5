@@ -146,3 +146,4 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | Change | What | Upstream files touched | Checked |
 | --- | --- | --- | --- |
 | UWP app: local co-op | Up to four Xbox controllers play a game together, each a player with its own user and pad, on upstream's local multiplayer | `libs/audio.cpp`, `libs/controller.*`, `libs/libUserService.cpp` | Four controllers in a game, each its own player |
+| UWP app: controllers and players | One list of Xbox and DSU controllers, each playing for a player, also mid-game; a controller without a chosen player plays as Player 1. DSU controllers are off by default (Remote Controllers) | `libs/audio.cpp`, `libs/controller.*` | Series X with DSU Bridge: one DualSense as player 1 works well |
