@@ -5,6 +5,7 @@
 
 #include <winrt/Windows.UI.Xaml.h>
 
+#include <filesystem>
 #include <functional>
 
 namespace Kyty::Uwp {
@@ -15,7 +16,12 @@ struct LauncherActions {
 	std::function<void()>                 open_settings; // the View button or the gear button
 	std::function<void()>                 open_trophies; // the trophy button left of the gear
 	std::function<void()>                 open_controls; // the controller button, the first of them
+	std::function<void(const GameEntry&)> open_cheats;   // a game's options: Cheats
 };
+// `scan`: scan the game folders first (as Y does), for when they changed. `select`: the folder of the game to select (the one whose page
+// the player comes back from); the game played last when it is empty or not in the library.
+[[nodiscard]] winrt::Windows::UI::Xaml::UIElement CreateLauncherPage(LauncherActions actions, bool scan = false,
+                                                                     const std::filesystem::path& select = {});
 
 } // namespace Kyty::Uwp
 

@@ -26,6 +26,10 @@ constexpr NamedButton TEXT_BUTTONS[] = {
     {L"A", XboxButton::A}, {L"B", XboxButton::B},       {L"X", XboxButton::X},
     {L"Y", XboxButton::Y}, {L"View", XboxButton::View}, {L"Menu", XboxButton::Menu},
 };
+// its right (A turns it over); or a tile that opens something, with a line under its name.
+enum class TileKind { Choice, Switch, Action };
+	if (kind != TileKind::Switch) {
+	} else if (kind == TileKind::Switch) {
 // A paragraph of an explanation, with the buttons named in brackets as their symbols (the face buttons in their colours).
 xaml::Controls::TextBlock Paragraph(const std::wstring& paragraph) {
 	xaml::Controls::TextBlock text;
@@ -182,3 +186,16 @@ xaml::Controls::Button MakeEntry(const wchar_t* symbol, const wchar_t* name, std
 xaml::Controls::Button AddChoice(xaml::Controls::Panel const& panel, xaml::Controls::StackPanel const& explanation, const wchar_t* name,
                                  std::vector<std::wstring> choices, size_t selected, std::function<void(size_t)> chosen, Paragraphs help) {
 	return tile.button;
+xaml::Controls::Button AddAction(xaml::Controls::Panel const& panel, xaml::Controls::StackPanel const& explanation, const wchar_t* name,
+                                 const wchar_t* detail, std::function<void()> clicked, Paragraphs help) {
+	auto tile = MakeTile(name, TileKind::Action);
+	tile.value.Text(detail);
+	if (*detail == 0) {
+		tile.value.Visibility(xaml::Visibility::Collapsed);
+	}
+	tile.button.Click([clicked = std::move(clicked)](auto const&, auto const&) { clicked(); });
+	Explain(tile.button, explanation, help);
+	panel.Children().Append(tile.button);
+	return tile.button;
+}
+

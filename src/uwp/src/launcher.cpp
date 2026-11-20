@@ -251,6 +251,7 @@ void OpenOptions(const std::shared_ptr<Launcher>& launcher, size_t index) {
 	launcher->options.UpdateLayout();
 }
 
+xaml::UIElement CreatePage(LauncherActions actions, bool scan, std::optional<size_t> select, const std::filesystem::path& select_game = {});
 
 // Fades to the background of the game selected now; waits a moment first, so moving quickly
 // along the row doesn't load every background on the way.
@@ -458,6 +459,7 @@ namespace {
 
 // The launcher page. `scan`: scan the game folders (showing hidden games again) instead of
 // using the last scan. `select`: the game to start on (by position), else the one played last.
+xaml::UIElement CreatePage(LauncherActions actions, bool scan, std::optional<size_t> select, const std::filesystem::path& select_game) {
 	auto page = xaml::Markup::XamlReader::Load(LauncherMarkup).as<xaml::Controls::Grid>();
 	const auto find = [&page](const wchar_t* name) { return page.FindName(name); };
 
@@ -497,6 +499,7 @@ namespace {
 	launcher->options      = find(L"Options").as<xaml::FrameworkElement>();
 	launcher->options_items = find(L"OptionsItems").as<xaml::Controls::ListView>();
 	launcher->options_items.ItemClick([launcher](auto const&, xaml::Controls::ItemClickEventArgs const& args) {
+			launcher->actions.open_cheats(game);
 			HideGame(game.folder);
 			xaml::Window::Current().Content(CreatePage(launcher->actions, false, launcher->options_index));
 		}
@@ -556,8 +559,13 @@ namespace {
 	const auto style    = page.Resources().Lookup(winrt::box_value(L"CoverStyle")).as<xaml::Style>();
 	const auto last     = LastPlayed();
 	size_t     selected = 0;
+	bool       found    = false;
 	for (size_t index = 0; index < count; index++) {
 		covers.Children().Append(CreateCover(launcher, index, style));
+		if (!select_game.empty() && launcher->games[index].folder == select_game) {
+			selected = index;
+			found    = true;
+		} else if (!found && !last.empty() && launcher->games[index].title_id == last) {
 			selected = index;
 		}
 	}
@@ -604,6 +612,8 @@ namespace {
 
 } // namespace
 
+xaml::UIElement CreateLauncherPage(LauncherActions actions, bool scan, const std::filesystem::path& select) {
+	return CreatePage(std::move(actions), scan, std::nullopt, select);
 }
 
 } // namespace Kyty::Uwp

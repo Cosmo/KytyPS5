@@ -26,3 +26,8 @@ winrt::Windows::UI::Xaml::Controls::Button AddChoice(winrt::Windows::UI::Xaml::C
                                                      winrt::Windows::UI::Xaml::Controls::StackPanel const& explanation, const wchar_t* name,
                                                      std::vector<std::wstring> choices, size_t selected, std::function<void(size_t)> chosen,
                                                      Paragraphs help = {});
+// A tile that opens something: its name, and `detail` under it (none when empty); A runs `clicked`. The tile.
+winrt::Windows::UI::Xaml::Controls::Button AddAction(winrt::Windows::UI::Xaml::Controls::Panel const&      panel,
+                                                     winrt::Windows::UI::Xaml::Controls::StackPanel const& explanation, const wchar_t* name,
+                                                     const wchar_t* detail, std::function<void()> clicked, Paragraphs help = {});
+

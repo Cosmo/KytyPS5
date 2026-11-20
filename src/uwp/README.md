@@ -56,6 +56,8 @@ UWP apps may only read folders that allow it. Give apps read access to each game
 
 This lets every UWP app read that folder. To grant this app alone, use its package SID instead of `S-1-15-2-1`. The launcher lists the folders it cannot read together with the command that fixes them.
 
+A game's cheats are in its options in the library (Menu button › Cheats): the HEN Cheats Collection's files for the game, as the desktop launcher lists them, can be downloaded into the user data folder's `_Patches` and their cheats switched on and off there. They apply when the game starts.
+
 ## Settings
 
 

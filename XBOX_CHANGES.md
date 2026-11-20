@@ -154,3 +154,4 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | UWP app: text input | When a game asks for text, the Xbox's on-screen keyboard opens over it | none | Series X: works in a game's name entry |
 | UWP app: the game's music in the library | A game's `snd0.at9` plays when its cover has the focus; Settings › System › Home screen music turns it off | none | Series X: works |
 | UWP app: system dialogs | A game's PSN sign-in and error dialogs show over the game and close with A or B, or count down and close by themselves (Settings › System) | none | Series X: a game's PSN sign-in shown and closed, the game went on |
+| UWP app: cheats | The desktop launcher's Cheats as a page: a game's local cheats and the patches and cheats of KytyPS5-Modules and the HEN Cheats Collection, applied when the game starts | none | No test recorded |
