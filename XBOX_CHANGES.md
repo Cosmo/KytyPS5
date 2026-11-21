@@ -180,3 +180,4 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | UWP app: the overlay's Detailed view | A Detailed view with three panels as upstream's performance panel groups them, all figures from upstream's counters | `libs/libAmpr.cpp` | Series X: looked at by the user |
 | UWP app: stalls you can see in the overlay | The overlay keeps moving while the game waits: stalls show red in the frame rate and the graph, and a notice says what is compiling | none | Series X: through a game's start the overlay keeps moving |
 | UWP app: CPU panel in the overlay | A panel with the app's CPU share, the cores and the busiest threads (Settings › Overlay › CPU on screen) | none | Series X: works in a game |
+| UWP app: swap file and write faults in the overlay | Full's frame graph can show the swap file's traffic and waits, and Full counts write faults | none | No test recorded |
