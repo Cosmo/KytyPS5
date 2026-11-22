@@ -79,6 +79,13 @@ constexpr wchar_t SettingsMarkup[] = LR"xaml(
     <RowDefinition Height="*" />
   </Grid.RowDefinitions>
                  Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
+            <!-- Where the games' compiled shaders and pipelines go, as the data folder's row. -->
+            <TextBlock Text="Shader cache" Style="{StaticResource BodyTextBlockStyle}" Margin="0,24,0,-8" />
+            <StackPanel>
+              <TextBlock x:Name="ShaderCachePath" TextWrapping="Wrap" />
+              <TextBlock x:Name="ShaderCacheStatus" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+            </StackPanel>
+            <DropDownButton x:Name="ChooseShaderCache" Content="Choose folder" />
           <StackPanel x:Name="Developer" Orientation="Horizontal" Spacing="36" Visibility="Collapsed">
             <StackPanel Width="219" Spacing="8">
               <TextBlock x:Name="RemoveShadersStatus" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
@@ -88,6 +95,8 @@ constexpr wchar_t SettingsMarkup[] = LR"xaml(
 
 enum class ControllerPage { Players, Servers, Feedback, Motion };
 struct SettingsState {
+	xaml::Controls::TextBlock shader_cache_path {nullptr};
+	xaml::Controls::TextBlock shader_cache_status {nullptr};
 };
 
 void ListFolders(const std::shared_ptr<SettingsState>& state);
@@ -95,6 +104,11 @@ void ListFolders(const std::shared_ptr<SettingsState>& state);
 	if (path.empty()) {
 		return;
 	}
+}
+
+// The compiled shaders, as the user's data, with the *FromApp functions (Common::File).
+void ShowShaderCache(const std::shared_ptr<SettingsState>& state) {
+	ShowWritableFolder(state->shader_cache_path, state->shader_cache_status, state->settings.shader_cache_path, WriteError);
 }
 
 	winrt::Windows::Storage::Pickers::FolderPicker picker;
@@ -301,6 +315,30 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	ShowUserData(state);
 		SaveSettings(state->settings);
 		ShowUserData(state);
+	// The shader cache, written as the user's data: the same choices as the data folder.
+	state->shader_cache_path   = page.FindName(L"ShaderCachePath").as<xaml::Controls::TextBlock>();
+	state->shader_cache_status = page.FindName(L"ShaderCacheStatus").as<xaml::Controls::TextBlock>();
+	ShowShaderCache(state);
+	auto choose_shader_cache = page.FindName(L"ChooseShaderCache").as<xaml::Controls::DropDownButton>();
+	// From the picker or the panel; empty: the default folder. The compiled shaders of the old folder stay there.
+	const auto set_shader_cache = [state](const std::filesystem::path& folder) {
+		state->settings.shader_cache_path = folder;
+		SaveSettings(state->settings);
+		ShowShaderCache(state);
+	};
+	std::vector<std::pair<std::wstring, std::function<void()>>> cache_choices = {{picker_name, [set_shader_cache] { PickFolder(set_shader_cache); }}};
+	if (development_files_writable) {
+		const auto button = winrt::make_weak(choose_shader_cache.as<xaml::Controls::Control>());
+		cache_choices.emplace_back(L"Development Files", [show_panel, set_shader_cache, button] { show_panel(button, L"Shader cache", false, set_shader_cache); });
+	}
+	cache_choices.emplace_back(DefaultDataFolderName(), [set_shader_cache] { set_shader_cache({}); });
+	choose_shader_cache.Flyout(menu(std::move(cache_choices)));
+	Explain(choose_shader_cache, explanation,
+	        {L"The folder for the games' compiled shaders and pipelines. KytyPS5 keeps them in its subfolder _PipelineCache.",
+	         L"Compiled shaders in the old folder stay there. Games build theirs again in the new folder.",
+	         std::wstring(L"If the folder can't be written when a game starts, that game uses ") +
+	             (IsXbox() ? L"internal storage." : L"the default folder.")});
+
 	AddSwitch(
 	    testing, explanation, L"Hardware video decoding", settings.video_hardware_decode,
 	    [state, save](bool on) {
@@ -339,6 +377,23 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		    save();
 	    },
 	    {L"Draws the surfaces games refine on the GPU, such as water and terrain.", L"When off, those surfaces are not drawn."});
+	// The games' compiled shaders (ShaderCacheFolder, a file or two per game): each game compiles them afresh on its next start.
+	auto remove_shaders_status = page.FindName(L"RemoveShadersStatus").as<xaml::Controls::TextBlock>();
+	remove_shaders.Click([remove_shaders_status, state](auto const&, auto const&) {
+		std::error_code error;
+		uint64_t        files = 0;
+		uint64_t        bytes = 0;
+		for (const auto& entry: std::filesystem::directory_iterator(ShaderCacheFolder(state->settings), error)) {
+			const auto size = entry.is_regular_file(error) ? entry.file_size(error) : 0;
+			if (std::filesystem::remove(entry.path(), error)) {
+				files++;
+				bytes += size;
+			}
+		}
+		remove_shaders_status.Text(files == 0 ? std::wstring(L"No compiled shaders to remove")
+		                                      : L"Removed " + std::to_wstring(files) + (files == 1 ? L" file (" : L" files (") +
+		                                            std::to_wstring((bytes + (1u << 20u) - 1) >> 20u) + L" MB)");
+	});
 	// The trophies earned in all games, after the player confirms (Cancel has the focus).
 	auto reset_trophies_status = page.FindName(L"ResetTrophiesStatus").as<xaml::Controls::TextBlock>();
 	auto reset_trophies        = page.FindName(L"ResetTrophies").as<xaml::Controls::Button>();

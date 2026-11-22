@@ -143,6 +143,8 @@ struct ConfigOptions {
 	// (and <size>.vs.dxil the vertex stage) of the pipelines whose pixel program's SPIR-V is <size> bytes. Signed or not; the emulator validates and signs
 	// them. Empty: off. For trying hand-edited or differently built DXIL of one shader without rebuilding the emulator.
 	std::filesystem::path shader_override_folder;
+	// Where the pipeline caches are kept (<folder>/<title ID><suffix>); empty: _PipelineCache in the working directory.
+	std::filesystem::path pipeline_cache_folder;
 	// Debugging (D3D12 build): a thread watches the GPU and ends the emulator, with the report of a GPU hang, as soon as the device is removed or the
 	// oldest GPU work has not finished for this many seconds (0: off). It also logs how many draws of the pipelines with overridden shaders finished.
 	uint32_t gpu_hang_exit_seconds = 0;
@@ -286,6 +288,7 @@ uint32_t XboxLimitsDxilParts();
 bool SharedFormatAliases();
 uint32_t DumpPipeline();
 std::filesystem::path ShaderOverrideFolder();
+std::filesystem::path PipelineCacheFolder();
 uint32_t              GpuHangExitSeconds();
 bool MeshComputeForced();
 uint32_t GuestRamBudgetMb();

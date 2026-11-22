@@ -326,6 +326,13 @@ std::filesystem::path ShaderOverrideFolder() {
 	return g_config != nullptr ? g_config->shader_override_folder : std::filesystem::path();
 }
 
+std::filesystem::path PipelineCacheFolder() {
+	if (g_config != nullptr && !g_config->pipeline_cache_folder.empty()) {
+		return g_config->pipeline_cache_folder;
+	}
+	return "_PipelineCache";
+}
+
 uint32_t GpuHangExitSeconds() {
 	return g_config != nullptr ? g_config->gpu_hang_exit_seconds : 0;
 }
