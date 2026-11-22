@@ -250,6 +250,13 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		    save();
 	    },
 	    {L"Plays a game's music in the library while its cover has the focus, in games that have it."});
+	AddSwitch(
+	    panel(L"System"), explanation, L"Close game dialogs by themselves", settings.dialog_auto_close,
+	    [state, save](bool on) {
+		    state->settings.dialog_auto_close = on;
+		    save();
+	    },
+	    {L"A message a game shows, such as an error or the PSN sign-in, presses its button by itself after 5 seconds."});
 
 	{
 		                                                          {1500, L"Up to 1500 MB in RAM"},  {2000, L"Up to 2000 MB in RAM"},

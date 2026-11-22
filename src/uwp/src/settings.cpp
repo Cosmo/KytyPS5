@@ -65,6 +65,7 @@ AppSettings LoadSettings() {
 	read("audio_3d", settings.audio_3d);
 	read("home_screen_music", settings.home_screen_music);
 	read("emulate_psn", settings.emulate_psn);
+	read("dialog_auto_close", settings.dialog_auto_close);
 	read("lod_stats", settings.lod_stats);
 	read("pro_mode", settings.pro_mode);
 	read("guest_tsc", settings.guest_tsc);
@@ -143,6 +144,7 @@ void SaveSettings(const AppSettings& settings) {
 	json["audio_3d"]         = settings.audio_3d;
 	json["home_screen_music"] = settings.home_screen_music;
 	json["emulate_psn"]            = settings.emulate_psn;
+	json["dialog_auto_close"]      = settings.dialog_auto_close;
 	json["lod_stats"]              = settings.lod_stats;
 	json["pro_mode"]               = settings.pro_mode;
 	json["guest_tsc"]              = settings.guest_tsc;
