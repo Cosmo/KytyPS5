@@ -510,6 +510,7 @@ std::size_t PipelineCache::GraphicsKeyHash::operator()(const GraphicsKey& key) c
 	features.wave_ops_without_helper_lanes = !m_compiler.SupportsHelperLanesInWaveOps();
 	features.sample_offset_by_coordinates = true; // texel offsets the shader computes (Vulkan's maintenance8 is not available here)
 	features.unnormalized_samplers_in_shader = true; // D3D12 samplers have no unnormalized coordinates
+	features.integer_sample_as_fetch          = true; // (DXIL samples float, unorm and snorm resources only)
 	features.storage_images_as_arrays         = true; // (a 1D or 2D storage view starts at the first layer: Image::UnorderedAccessView)
 	ShaderRecompiler::SetHostShaderFeatures(features);
 #if defined(KYTY_PLATFORM_UWP)

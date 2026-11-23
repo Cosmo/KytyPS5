@@ -36,6 +36,10 @@ struct HostShaderFeatures {
 	// Samplers with unnormalized coordinates (texel positions), which D3D12 has none of: the shader divides the coordinates by the
 	// size of the image's first level (ResourceSpecialization::unnormalized_samplers) and samples with a normalized sampler.
 	bool unnormalized_samplers_in_shader = false;
+	// Samples of integer images, which DXIL does not allow (its sample operations take float, unorm and snorm resources only; the
+	// validator rejects the shader): the texel the coordinates fall in is read instead, at the sample's explicit level or level 0, the
+	// coordinates clamped to the image. Integer texels are not filtered, so this is the nearest sample of a clamping sampler.
+	bool integer_sample_as_fetch = false;
 	// Storage images of one or two dimensions are declared as arrays of them and written at layer 0 of the view: a D3D12 storage
 	// view of a plain 1D or 2D image starts at the image's first layer, and games write later layers of arrays through such views
 	// (the host's view is then an array view of the one layer).
