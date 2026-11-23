@@ -95,6 +95,7 @@ AppSettings LoadSettings() {
 	read("swap_pool_mb", settings.swap_pool_mb);
 	read("video_decode_threads", settings.video_decode_threads);
 	read("video_hardware_decode", settings.video_hardware_decode);
+	read("short_videos", settings.short_videos);
 	read("gpu_crash_diagnostics", settings.gpu_crash_diagnostics);
 	read("app_memory_limit_mb", settings.app_memory_limit_mb);
 	read("impulse_triggers", settings.impulse_triggers);
@@ -148,6 +149,7 @@ void SaveSettings(const AppSettings& settings) {
 	json["swap_pool_mb"]               = settings.swap_pool_mb;
 	json["video_decode_threads"]       = settings.video_decode_threads;
 	json["video_hardware_decode"]      = settings.video_hardware_decode;
+	json["short_videos"]               = settings.short_videos;
 	json["gpu_crash_diagnostics"]      = settings.gpu_crash_diagnostics;
 	json["impulse_triggers"]           = settings.impulse_triggers;
 	json["haptic_rumble"]              = settings.haptic_rumble;

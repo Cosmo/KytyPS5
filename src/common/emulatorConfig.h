@@ -184,6 +184,9 @@ struct ConfigOptions {
 #else
 	bool video_hardware_decode = false;
 #endif
+	// Testing: a video the system video player plays ends after its first second, as if its file ended there (videos that loop, and sound
+	// without a picture, play in full). Off.
+	bool short_videos = false;
 	// Debugging: DRED and the GPU trace (a marker before and after every draw and dispatch), so that a GPU hang or a device removal names the draw
 	// it happened in. They cost time on every draw, so they are off unless a setting turns them on (gpu_hang_exit_seconds also needs the trace).
 	bool gpu_crash_diagnostics = false;
@@ -298,6 +301,7 @@ uint32_t SwapPoolMb();
 bool GpuCrashDiagnostics();
 bool VideoDecodeThreads();
 bool VideoHardwareDecode();
+bool ShortVideos();
 uint64_t AppMemoryUsage();
 uint64_t AppMemoryLimit();
 #endif
