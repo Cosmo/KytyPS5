@@ -61,6 +61,7 @@ AppSettings LoadSettings() {
 	read("vsync", settings.vsync);
 	read("user_name", settings.user_name);
 	read("console_language", settings.console_language);
+	read("audio_output", settings.audio_output);
 	read("emulate_psn", settings.emulate_psn);
 	read("lod_stats", settings.lod_stats);
 	read("pro_mode", settings.pro_mode);
@@ -120,6 +121,7 @@ void SaveSettings(const AppSettings& settings) {
 	json["vsync"]            = settings.vsync;
 	json["user_name"]        = settings.user_name;
 	json["console_language"] = settings.console_language;
+	json["audio_output"]     = settings.audio_output;
 	json["emulate_psn"]            = settings.emulate_psn;
 	json["lod_stats"]              = settings.lod_stats;
 	json["pro_mode"]               = settings.pro_mode;

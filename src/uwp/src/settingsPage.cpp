@@ -192,6 +192,14 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	});
 
 	}
+	AddChoice(
+	    panel(L"System"), explanation, L"Audio output", {L"TV", L"AV amplifier", L"Sound bar", L"Headphones"},
+	    std::min<size_t>(settings.audio_output, 3),
+	    [state, save](size_t index) {
+		    state->settings.audio_output = static_cast<uint32_t>(index);
+		    save();
+	    },
+	    {L"The audio device the games see: a TV, an AV amplifier (7.1), a sound bar (5.1) or headphones."});
 
 	{
 		                                                          {1500, L"Up to 1500 MB in RAM"},  {2000, L"Up to 2000 MB in RAM"},

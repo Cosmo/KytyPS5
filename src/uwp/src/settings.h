@@ -23,6 +23,7 @@ struct AppSettings {
 	bool                               vsync         = false;
 	std::string                        user_name     = "Kyty";
 	uint32_t                           console_language = 1; // English (United States)
+	uint32_t                           audio_output     = 0; // the audio device games see: 0 TV, 1 AV amplifier, 2 sound bar, 3 headphones (Config::AudioOutput)
 	bool                               debug_layer      = false; // the D3D12 debug layer
 	bool                               game_output      = false; // the game's printf in the log
 	bool                               d3d12_selftest   = false; // translate and sign built-in shaders at start (not on the settings page)
