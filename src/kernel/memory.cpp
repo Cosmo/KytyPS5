@@ -182,6 +182,18 @@ static std::atomic<uint64_t> g_test_free_range_visits {0};
 
 #include "memoryAddressSpace.inc"
 
+void PreReserveGuestAddressSpace() {
+#if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
+	if (!g_pre_reserved_guest_ranges.empty()) {
+		return;
+	}
+	SYSTEM_INFO info {};
+	GetSystemInfo(&info);
+	ReserveFreeGuestRanges(info.dwAllocationGranularity,
+	                       [](uint64_t start, uint64_t size) { g_pre_reserved_guest_ranges.emplace_back(start, size); });
+#endif
+}
+
 enum class VirtualRangeType {
 	Reserved,
 	Prt,
@@ -1163,6 +1175,24 @@ static std::atomic<address_collision_handler_t> g_address_collision_handler {nul
 
 void SetAddressCollisionHandler(address_collision_handler_t handler) {
 	g_address_collision_handler.store(handler);
+}
+
+static std::vector<std::pair<uint64_t, uint64_t>> g_known_fixed_ranges;
+
+void SetKnownFixedRanges(std::vector<std::pair<uint64_t, uint64_t>> ranges) {
+	g_known_fixed_ranges = std::move(ranges);
+}
+
+void CheckKnownFixedRanges() {
+	const auto handler = g_address_collision_handler.load();
+	if (handler == nullptr || g_guest_address_space == nullptr) {
+		return;
+	}
+	for (const auto& [start, size]: g_known_fixed_ranges) {
+		if (g_guest_address_space->OverlapsOwned(start, size) && !g_guest_address_space->Owns(start, size)) {
+			handler(start, size);
+		}
+	}
 }
 
 void RegisterCallbacks(callback_func_t alloc_func, callback_func_t free_func) {
@@ -2794,6 +2824,14 @@ int KYTY_SYSV_ABI KernelReserveVirtualRange(void** addr, size_t len, int flags, 
 	}
 
 	if (out_addr == 0) {
+		// Host memory placed at random when the process started (on the Xbox: the main thread's stack) can split the user range so that a
+		// reservation the whole range would hold fits in no part of it: another start gives another layout (the address collision handler).
+		constexpr uint64_t UserRangeSize = HOST_USER_MAX + 1u - HOST_USER_MIN;
+		if (const auto handler = g_address_collision_handler.load();
+		    handler != nullptr && (flags & GUEST_MAP_FIXED) == 0 && len <= UserRangeSize &&
+		    g_guest_address_space->LargestOwned(HOST_USER_MIN, HOST_USER_MAX + 1u) < len) {
+			handler(in_addr != 0 ? in_addr : HOST_USER_MIN, len);
+		}
 		return KERNEL_ERROR_ENOMEM;
 	}
 
