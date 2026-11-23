@@ -1,5 +1,6 @@
 #include "settings.h"
 
+#include "common/pipelinePrewarm.h"
 #include "fileAccess.h"
 #include "log.h"
 
@@ -269,6 +270,16 @@ void ShowAllGames() {
 	WriteAppState(state);
 }
 
+PipelineMode LibraryPipelineMode() {
+	const auto state = ReadAppState();
+	const auto value = state.find("pipeline_mode");
+	if (value == state.end() || !value->is_string()) {
+		return PipelineMode::WhenNeeded;
+	}
+	const auto& mode = value->get_ref<const std::string&>();
+	return mode == "alongside" ? PipelineMode::Alongside : mode == "first" ? PipelineMode::First : PipelineMode::WhenNeeded;
+}
+
 std::vector<std::pair<uint64_t, uint64_t>> KnownFixedRanges(const std::filesystem::path& game) {
 	std::vector<std::pair<uint64_t, uint64_t>> ranges;
 	const auto                                 state = ReadAppState();
@@ -300,6 +311,27 @@ void AddKnownFixedRange(const std::filesystem::path& game, uint64_t start, uint6
 		}
 	}
 	list.push_back({start, size});
+	WriteAppState(state);
+}
+
+void RequestLibraryPipelines() {
+	switch (LibraryPipelineMode()) {
+	case PipelineMode::Alongside:
+		// The pipeline cache takes the request at the game's first frame and builds in the background.
+		Common::PipelinePrewarm::Request();
+		break;
+	case PipelineMode::First:
+		// The game's code starts once the pipeline cache built them (Emulator::Run); the launch screen shows how far it is.
+		Common::PipelinePrewarm::RequestBeforeStart();
+		break;
+	case PipelineMode::WhenNeeded:
+		break;
+	}
+}
+
+void SetLibraryPipelineMode(PipelineMode mode) {
+	auto state             = ReadAppState();
+	state["pipeline_mode"] = mode == PipelineMode::Alongside ? "alongside" : mode == PipelineMode::First ? "first" : "when_needed";
 	WriteAppState(state);
 }
 

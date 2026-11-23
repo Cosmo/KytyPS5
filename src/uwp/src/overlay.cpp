@@ -5,6 +5,7 @@
 #include "settings.h"
 
 #include "common/emulatorConfig.h"
+#include "common/pipelinePrewarm.h"
 #include "graphics/host_gpu/frameResolution.h"
 #include <windows.h>
 #include <fileapifromapp.h>
@@ -354,6 +355,8 @@ void GameOverlay::State::Update() {
 		cpu_time_at = now;
 	}
 
+		// Pipelines the game used, and the ones built ahead for it.
+		const auto ready = Common::PipelinePrewarm::Detail::built.load();
 	}
 
 // One row per connected controller, by player (ConnectedControllers): its player, the controller symbol, its name and, with a headset, the

@@ -11,6 +11,7 @@
 #include "launcher.h"
 #include "log.h"
 #include "graphics/host_gpu/d3d12/presentationStubs.h"
+#include "common/pipelinePrewarm.h"
 #include "graphics/presentation/splashAnimation.h"
 #include "overlay.h"
 #include "settingsPage.h"
@@ -186,11 +187,14 @@ constexpr wchar_t ProblemMarkup[] = LR"(
 </Grid>)";
 
 // A kyty://run activation: a game folder (?game=<folder>) or a title ID (?title=<ID>, looked
+// up in the game library), and an activity to start in (&activity=<ID>).
 struct RunRequest {
 	std::filesystem::path folder;
 	std::string           title_id;
 	// How many times the app restarted for this game (retry=<n>, see EmulatorHost::RestartForAddressCollision).
 	uint32_t retry = 0;
+	// The activity the game starts in (EmulatorHost::SetLaunchActivity); empty starts normally.
+	std::string activity;
 };
 
 // The arguments as a kyty:// link to `host`, or nothing. The scheme is KYTY_UWP_PROTOCOL of the build ("kyty", or another name for a build
@@ -264,6 +268,8 @@ std::optional<RunRequest> RunRequestFromArguments(winrt::hstring const& argument
 				found            = true;
 			} else if (entry.Name() == L"retry") {
 				request.retry = static_cast<uint32_t>(std::wcstoul(std::wstring(entry.Value()).c_str(), nullptr, 10));
+			} else if (entry.Name() == L"activity") {
+				request.activity = winrt::to_string(entry.Value());
 			}
 		}
 		if (found) {
@@ -519,6 +525,11 @@ void SetUpGameMenu(xaml::Controls::Grid const& page, GameEntry const& game, winr
 		SetOverlayShown(shown);
 	};
 
+	const auto compile     = MenuEntry(L"Compile pipelines");
+	    {compile,
+	     L"Compile pipelines",
+	     {L"Compiles the pipelines this game used before, in the background, so that new areas stutter less.",
+	      L"Best at the title screen: it takes a few minutes, and it uses memory until the game ends."}},
 		const auto shown_if = [](bool shown) { return shown ? xaml::Visibility::Visible : xaml::Visibility::Collapsed; };
 		list.Visibility(shown_if(view == MenuView::Entries));
 		trophies_view.Visibility(shown_if(view == MenuView::Trophies));
@@ -560,6 +571,27 @@ void SetUpGameMenu(xaml::Controls::Grid const& page, GameEntry const& game, winr
 		}
 		if (is(trophies)) {
 			open_trophies();
+			return;
+		}
+		if (is(compile)) {
+			// The pipeline cache takes the request at the next flip and builds in the background: the line under the menu follows it.
+			Common::PipelinePrewarm::Request();
+			auto text = status.try_as<xaml::Controls::TextBlock>();
+			if (text == nullptr) {
+				return;
+			}
+			text.Text(L"Compiling pipelines...");
+			status.Visibility(xaml::Visibility::Visible);
+			xaml::DispatcherTimer timer;
+			timer.Interval(std::chrono::milliseconds(500));
+			timer.Tick([timer, text](auto const&, auto const&) {
+				const auto line = Common::PipelinePrewarm::GetStatus();
+				text.Text(winrt::to_hstring(line));
+				if (line.rfind("Compiling", 0) != 0) {
+					timer.Stop();
+				}
+			});
+			timer.Start();
 			return;
 		}
 			return;
@@ -712,7 +744,9 @@ xaml::UIElement CreateTitlePage(std::string title_id) {
 
 xaml::UIElement CreateLibraryPage(bool scan = false, const std::filesystem::path& select = {}) {
 	LauncherActions actions;
+	actions.play = [](const GameEntry& game, const std::string& activity) {
 		SetLastPlayed(game.title_id);
+		EmulatorHost::Get().SetLaunchActivity(activity);
 		xaml::Window::Current().Content(CreateGamePage(game.folder));
 	};
 	actions.open_settings = [] {
@@ -801,6 +835,8 @@ void App::Show(winrt::hstring const& activation_arguments) {
 		const auto run_request = RunRequestFromArguments(arguments);
 		if (run_request) {
 			EmulatorHost::Get().SetRestartAttempts(run_request->retry);
+			EmulatorHost::Get().SetLaunchActivity(run_request->activity);
+			RequestLibraryPipelines();
 		}
 		if (trophy_link) {
 			window.Content(open_trophies(*trophy_link));

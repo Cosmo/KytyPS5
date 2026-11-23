@@ -1,6 +1,7 @@
 # UWP app (Windows and Xbox Dev Mode)
 
 
+- **Home screen.** The games of the game folders as a row of covers over the selected game's background. A starts a game, Menu opens its options (its details, Pipelines, Play, Launch activity..., Cheats, Hide game), Y scans the folders again. Pipelines picks how every game started from the library builds its pipelines: when needed, the known ones alongside, or the known ones first. Launch activity... (for a game that takes it) starts the game in one of its activities, for that run. The icons at the top right open the controller page, the trophies and the settings.
 - **Trophies.** Each game's trophies, how many of each grade are earned, and when. A trophy a game unlocks shows as a system notification with its name (`src/uwp/src/trophyToast.*`); the Xbox takes no picture in notifications, so it shows the app's logo. Selecting the notification opens the trophy: its details over the game while one runs, else the trophies page at it.
 
 ## Design
