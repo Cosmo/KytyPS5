@@ -138,3 +138,4 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | ATRAC9: room after the input of split jobs | Split decode jobs copy their input with 16 bytes to spare, as LibAtrac9 reads up to 3 bytes past it | `libs/ajm.cpp` | Series X: the crash is gone |
 | Hardware video decoding | The system video player's videos are decoded by the console's video decoder through D3D12 video, with FFmpeg's D3D12 decoders from a fork of upstream's package; on in the app | `.gitmodules`, `3rdparty/ffmpeg-core`, `CMakeLists.txt`, `common/emulatorConfig.*`, `libs/avPlayer.cpp` | Series X: 1080p H.264 videos decoded in hardware, about 150 MB less memory |
 | UWP app: audio output | Upstream's audio output option (TV, AV amplifier 7.1, sound bar 5.1, headphones) in Settings › System | none | No test recorded |
+| UWP app: 3D audio | Upstream's 3D audio in Settings › System, off by default | `CMakeLists.txt` | No test recorded |

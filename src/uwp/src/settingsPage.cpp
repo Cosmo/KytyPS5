@@ -200,6 +200,14 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		    save();
 	    },
 	    {L"The audio device the games see: a TV, an AV amplifier (7.1), a sound bar (5.1) or headphones."});
+	AddSwitch(
+	    panel(L"System"), explanation, L"3D audio", settings.audio_3d,
+	    [state, save](bool on) {
+		    state->settings.audio_3d = on;
+		    save();
+	    },
+	    {L"Lets games that support PS5 3D audio place sounds around you.",
+	     L"With Headphones as the audio output it uses headphone surround (HRTF)."});
 
 	{
 		                                                          {1500, L"Up to 1500 MB in RAM"},  {2000, L"Up to 2000 MB in RAM"},

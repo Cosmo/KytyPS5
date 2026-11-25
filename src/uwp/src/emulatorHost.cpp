@@ -189,6 +189,7 @@ void EmulatorHost::Start(winrt::Windows::UI::Xaml::Controls::SwapChainPanel cons
 		}
 		config.console_language          = std::min(settings.console_language, Config::MAX_CONSOLE_LANGUAGE);
 		config.audio_output              = static_cast<Config::AudioOutput>(std::min<uint32_t>(settings.audio_output, 3));
+		config.audio_3d_enabled          = settings.audio_3d;
 #ifdef KYTY_HAS_FSR
 		config.pssr_upscaler = settings.pssr_upscaler == "FSR" ? Config::PssrUpscaler::FSR : Config::PssrUpscaler::Linear;
 		config.fsr_frame_generation = settings.fsr_frame_generation;
