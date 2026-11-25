@@ -86,6 +86,8 @@ struct RootLayout {
 	[[nodiscard]] uint32_t ImageHeapParameter() const noexcept {
 		return GuestTableParameter() + (guest_table ? 1u : 0u);
 	}
+	// The root parameter of the first mesh scratch buffer, which follows the tables: the records, the indices (compute only) and
+	// the primitive IDs (IR::MeshEmulation).
 	[[nodiscard]] uint32_t MeshScratchParameter() const noexcept {
 		return ImageHeapParameter() + (image_heap_kinds != 0 ? 1u : 0u);
 	}
