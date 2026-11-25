@@ -151,6 +151,7 @@ struct CopyBlock {
 		return {1};
 	}
 	if (aspect == vk::ImageAspectFlagBits::eDepth) {
+		return {DepthStencilTransferBytes(format)};
 	}
 	const auto extent = vk::blockExtent(format);
 	return {vk::blockSize(format), extent[0], extent[1]};
@@ -512,6 +513,7 @@ void Image::Synchronize(CommandBuffer& command, uint32_t resource) {
 	const auto source = backing.current;
 	EXIT_IF(source == resource);
 	std::vector<vk::ImageCopy> copies;
+	const auto                 aspect     = DataAspect(backing.format);
 	const auto                 from_block = ResourceCopyBlock(backing, source, aspect);
 	const auto                 to_block   = ResourceCopyBlock(backing, resource, aspect);
 	for (uint32_t level = 0; level < backing.mip_levels; level++) {
@@ -1284,6 +1286,8 @@ void Image::CopyDepthToColor(CommandBuffer& command, Image& depth, const ImageSu
 
 void Image::CopyImage(Image& source) {
 	EXIT_IF(source.backing.samples != backing.samples);
+	const auto source_aspect      = DataAspect(source.backing.format);
+	const auto destination_aspect = DataAspect(backing.format);
 	std::vector<vk::ImageCopy> copies;
 	for (uint32_t level = 0; level < levels; level++) {
 		// As upstream's: overlapping cache images can differ in size; copying the source extent into a smaller destination writes out of
@@ -1423,6 +1427,8 @@ void Image::CopyMip(Image& source, uint32_t mip, uint32_t layer) {
 	const auto depth  = std::max(backing.extent.depth >> mip, 1u);
 	EXIT_IF(width != source.backing.extent.width || height != source.backing.extent.height);
 	const auto [source_layers, destination_layers] = SanitizeCopyLayers(source, *this, depth);
+	const auto aspects = ImageAspectMask(source.backing.format);
+	EXIT_IF(aspects != ImageAspectMask(backing.format));
 	std::vector<vk::ImageCopy> copies;
 	for (const auto aspect: {vk::ImageAspectFlagBits::eColor, vk::ImageAspectFlagBits::eDepth,
 	                         vk::ImageAspectFlagBits::eStencil}) {
