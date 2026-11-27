@@ -230,16 +230,33 @@ void EmulatorHost::Start(winrt::Windows::UI::Xaml::Controls::SwapChainPanel cons
 			config.user_name = settings.user_name;
 		}
 		config.console_language          = std::min(settings.console_language, Config::MAX_CONSOLE_LANGUAGE);
+		config.skip_notice_screen        = settings.skip_intro_logos; // sceSystemServiceGetNoticeScreenSkipFlag
 		config.audio_output              = static_cast<Config::AudioOutput>(std::min<uint32_t>(settings.audio_output, 3));
 		config.audio_3d_enabled          = settings.audio_3d;
 		config.launch_activity           = m_launch_activity;
+		config.controller_vibration_intensity = std::min<uint32_t>(settings.controller_vibration, 100);
+		config.controller_speaker_volume      = std::min<uint32_t>(settings.controller_speaker_volume, 100);
+		config.trophy_enabled            = settings.trophy_notifications;
+		config.network_connected         = settings.network_connected;
+		config.psn_emulation_enabled     = settings.emulate_psn;
+		config.pro_enabled               = settings.pro_mode;
 #ifdef KYTY_HAS_FSR
 		config.pssr_upscaler = settings.pssr_upscaler == "FSR" ? Config::PssrUpscaler::FSR : Config::PssrUpscaler::Linear;
 		config.fsr_frame_generation = settings.fsr_frame_generation;
 #endif
 		config.fsr1_upscaling = settings.fsr1_upscaling == "High" ? 3 : settings.fsr1_upscaling == "Medium" ? 2 : settings.fsr1_upscaling == "Low" ? 1 : 0;
+		config.guest_tsc_enabled         = settings.guest_tsc;
+		config.readback_linear_images    = settings.readback_linear_images;
+		config.lod_stats_enabled         = settings.lod_stats;
+		config.readback_tiled_images     = settings.readback_tiled_images;
+		config.readback_storage_images   = settings.readback_storage_images;
+		config.sync_raw_image_buffers    = settings.accurate_texture_sync;
+		config.playgo_hack_enabled       = settings.playgo_fallback;
+		config.vr_enabled                = settings.virtual_vr_headset;
 		config.occlusion_queries_enabled = settings.occlusion_queries;
 		config.tessellation_enabled      = settings.tessellation;
+		config.relaxed_shader_float      = settings.relaxed_shader_float;
+		config.flush_draws               = settings.flush_draws;
 		config.vulkan_validation_enabled = settings.debug_layer; // the D3D12 debug layer
 		config.printf_direction          = settings.game_output ? Config::LogDirection::Console : Config::LogDirection::Silent;
 		// The fonts that stand in for the console's system fonts come with the package (uwp.cmake).

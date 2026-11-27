@@ -81,6 +81,7 @@ constexpr std::array CONSOLE_LANGUAGES = {
     L"Thai",
     L"Vietnamese",
     L"Indonesian",
+    L"Ukrainian",
 };
 
 constexpr wchar_t SettingsMarkup[] = LR"xaml(
@@ -401,6 +402,15 @@ void ListFolders(const std::shared_ptr<SettingsState>& state) {
 	}
 }
 
+// 0% to 100% in steps of 10: the controller's vibration and speaker volume.
+std::vector<std::wstring> Percentages() {
+	std::vector<std::wstring> names;
+	for (int percent = 0; percent <= 100; percent += 10) {
+		names.push_back(std::to_wstring(percent) + L"%");
+	}
+	return names;
+}
+
 } // namespace
 
 xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> back) {
@@ -428,9 +438,26 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 			    save();
 		    },
 	}
+	{
+		// The settings page's rates; another one from the settings file stays a choice of its own.
+		std::vector<uint32_t> rates {30, 60, 120};
+		const auto            current = std::clamp<uint32_t>(settings.vblank_frequency, 30, 360);
+		if (std::find(rates.begin(), rates.end(), current) == rates.end()) {
+			rates.insert(std::upper_bound(rates.begin(), rates.end(), current), current);
+		}
+		std::vector<std::wstring> names;
+		for (const auto rate: rates) {
+			names.push_back(std::to_wstring(rate) + L" Hz");
+		}
+		AddChoice(
+		    [state, save, rates](size_t index) {
+			    state->settings.vblank_frequency = rates[index];
+			    save();
+		    },
 		    IsXbox() ? Paragraphs {L"The refresh rate the console reports to games. Most games are made for 60 Hz.",
 		                           L"At 120 Hz, games with a 120 Hz mode switch to it, but the Xbox in Dev Mode shows at most 60 pictures a second, whatever your "
 		                           L"TV is set to."}
+	}
 	AddSwitch(
 	    [state, save](bool on) {
 #ifdef KYTY_HAS_FSR
@@ -687,7 +714,13 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	    },
 	    {L"Lets games that support PS5 3D audio place sounds around you.",
 	     L"With Headphones as the audio output it uses headphone surround (HRTF)."});
+	AddSwitch(
 	    panel(L"System"), explanation, L"Skip intro logos", settings.skip_intro_logos,
+	    [state, save](bool on) {
+		    state->settings.skip_intro_logos = on;
+		    save();
+	    },
+	    {L"Skips the logo videos that play when a game starts, in games that support it.", L"Other games play their intro logos as usual."});
 	AddSwitch(
 	    panel(L"System"), explanation, L"Home screen music", settings.home_screen_music,
 	    [state, save](bool on) {
@@ -695,6 +728,28 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		    save();
 	    },
 	    {L"Plays a game's music in the library while its cover has the focus, in games that have it."});
+	AddSwitch(
+	    panel(L"System"), explanation, L"Trophy notifications", settings.trophy_notifications,
+	    [state, save](bool on) {
+		    state->settings.trophy_notifications = on;
+		    save();
+	    },
+	    {L"Shows a notification when you earn a trophy.", L"When off, trophies are still earned and kept."});
+	AddSwitch(
+	    panel(L"System"), explanation, L"Network connection", settings.network_connected,
+	    [state, save](bool on) {
+		    state->settings.network_connected = on;
+		    save();
+	    },
+	    {IsXbox() ? L"Lets games use the console's local network connection." : L"Lets games use your computer's local network connection.",
+	     L"When off, games are told that there is no network."});
+	AddSwitch(
+	    panel(L"System"), explanation, L"Emulate PSN sign-in", settings.emulate_psn,
+	    [state, save](bool on) {
+		    state->settings.emulate_psn = on;
+		    save();
+	    },
+	    {L"Tells games that you are signed in to PSN, for games that need it."});
 	AddSwitch(
 	    panel(L"System"), explanation, L"Close game dialogs by themselves", settings.dialog_auto_close,
 	    [state, save](bool on) {
@@ -788,6 +843,46 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		    save();
 	    },
 	    {L"Keeps textures sharp on surfaces seen at an angle, where the game asks for it.", L"Off uses plain filtering instead. It can be a little faster."});
+	AddSwitch(
+	    textures, explanation, L"Accurate texture synchronization", settings.accurate_texture_sync,
+	    [state, save](bool on) {
+		    state->settings.accurate_texture_sync = on;
+		    save();
+	    },
+	    {L"Can fix missing textures and incorrect transparency in some games.", L"May reduce performance."});
+	AddSwitch(
+	    textures, explanation, L"Read back linear images", settings.readback_linear_images,
+	    [state, save](bool on) {
+		    state->settings.readback_linear_images = on;
+		    save();
+	    },
+	    {L"Copies the images the GPU writes without tiling back to the game's memory after each submission, for games that read them.",
+	     L"Makes games slower."});
+	AddSwitch(
+	    textures, explanation, L"Read back small tiled images", settings.readback_tiled_images,
+	    [state, save](bool on) {
+		    state->settings.readback_tiled_images = on;
+		    save();
+	    },
+	    {L"Copies small images the GPU writes in tiled layout back to the game's memory after each submission. Some games read GPU results "
+	     L"from them, for example for water physics.",
+	     L"Can make games slower."});
+	AddSwitch(
+	    textures, explanation, L"Read back storage images", settings.readback_storage_images,
+	    [state, save](bool on) {
+		    state->settings.readback_storage_images = on;
+		    save();
+	    },
+	    {L"Copies images that shaders write back to the game's memory when the game asks the GPU for its results. The images of the two "
+	     L"switches above are copied then too.",
+	     L"Can make games slower."});
+	AddSwitch(
+	    textures, explanation, L"Mip statistics", settings.lod_stats,
+	    [state, save](bool on) {
+		    state->settings.lod_stats = on;
+		    save();
+	    },
+	    {L"Reports the textures a game binds in the GPU's mip statistics, which games can read."});
 	{
 		std::vector<std::pair<uint32_t, std::wstring>> choices = {{0, L"Off"}, {128, L"128 MB"}, {256, L"256 MB"}, {512, L"512 MB"}, {768, L"768 MB"}, {1024, L"1024 MB"}};
 		if (std::none_of(choices.begin(), choices.end(), [&](const auto& choice) { return choice.first == settings.swap_pool_mb; })) {
@@ -1026,6 +1121,20 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	    {L"Ends the videos games play through the system video player after one second, so intros and logos pass quickly.",
 	     L"Videos that loop play normally. Videos a game decodes itself play in full."});
 	AddSwitch(
+	    testing, explanation, L"PlayGo fallback", settings.playgo_fallback,
+	    [state, save](bool on) {
+		    state->settings.playgo_fallback = on;
+		    save();
+	    },
+	    {L"Gives a game a default list of installed parts when its own list can't be read.", L"Only for testing games that need it."});
+	AddSwitch(
+	    testing, explanation, L"Virtual VR headset", settings.virtual_vr_headset,
+	    [state, save](bool on) {
+		    state->settings.virtual_vr_headset = on;
+		    save();
+	    },
+	    {L"Tells games that a VR headset is connected and worn.", L"Only for testing games that need one."});
+	AddSwitch(
 	    testing, explanation, L"Guest clock at PS5 speed", settings.guest_tsc,
 	    [state, save](bool on) {
 		    state->settings.guest_tsc = on;
@@ -1047,6 +1156,47 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		    save();
 	    },
 	    {L"Draws the surfaces games refine on the GPU, such as water and terrain.", L"When off, those surfaces are not drawn."});
+	AddSwitch(
+	    testing, explanation, L"Relaxed shader float math", settings.relaxed_shader_float,
+	    [state, save](bool on) {
+		    state->settings.relaxed_shader_float = on;
+		    save();
+	    },
+	    {L"Shaders use the GPU's own float operations.", L"Can be faster when the GPU is the limit, but some effects can look wrong.",
+	     L"Games compile their shaders again after a change."});
+	AddAction(
+	    testing, explanation, L"Draws per GPU submission", L"",
+	    [state, save]() -> winrt::fire_and_forget {
+		    const auto settings_state = state;
+		    const auto save_settings = save;
+		    xaml::Controls::TextBox draws;
+		    draws.Header(winrt::box_value(L"Number of draws (0 = off)"));
+		    draws.MaxLength(5);
+		    draws.Text(std::to_wstring(settings_state->settings.flush_draws));
+		    xaml::Input::InputScope scope;
+		    xaml::Input::InputScopeName number;
+		    number.NameValue(xaml::Input::InputScopeNameValue::Number);
+		    scope.Names().Append(number);
+		    draws.InputScope(scope);
+		    draws.BeforeTextChanging([](auto const&, xaml::Controls::TextBoxBeforeTextChangingEventArgs const& args) {
+			    args.Cancel(!std::ranges::all_of(args.NewText(), [](wchar_t ch) { return ch >= L'0' && ch <= L'9'; }));
+		    });
+		    xaml::Controls::ContentDialog dialog;
+		    dialog.Title(winrt::box_value(L"Draws per GPU submission"));
+		    dialog.Content(draws);
+		    dialog.PrimaryButtonText(L"Apply");
+		    dialog.CloseButtonText(L"Cancel");
+		    if (co_await dialog.ShowAsync() == xaml::Controls::ContentDialogResult::Primary) {
+			    uint32_t count = 0;
+			    for (const wchar_t digit: draws.Text()) {
+				    count = count * 10 + static_cast<uint32_t>(digit - L'0');
+			    }
+			    settings_state->settings.flush_draws = count;
+			    save_settings();
+		    }
+	    },
+	    {L"Submits recorded work after this many draws so the GPU can start before a long command buffer ends.",
+	     L"Extra submissions cost CPU time. Use 0 for normal batching. Applies when a game starts."});
 	AddSwitch(
 	    testing, explanation, L"Remote Controllers", settings.dsu_enabled,
 	    [state, save, place_entries](bool on) {

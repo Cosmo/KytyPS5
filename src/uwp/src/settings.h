@@ -28,11 +28,19 @@ struct AppSettings {
 	uint32_t                           screen_width  = 1280; // the TV resolution the games are told: 1080p below 3840 × 2160 (the settings page)
 	uint32_t                           screen_height = 720;
 	bool                               vsync         = false;
+	// How often the console refreshes its screen for the games, in Hz (Config::vblank_frequency, the desktop launcher's vblank frequency): the
+	// settings page offers 30, 60 and 120; the file may hold any value from 30 to 360.
+	uint32_t                           vblank_frequency = 60;
+	bool                               stretch       = false; // fill the screen, not keeping the game's aspect ratio (Config::stretch_enabled)
 	std::string                        user_name     = "Kyty";
 	uint32_t                           console_language = 1; // English (United States)
+	bool                               skip_intro_logos = false; // games that ask the console skip their logo videos at the start
 	uint32_t                           audio_output     = 0; // the audio device games see: 0 TV, 1 AV amplifier, 2 sound bar, 3 headphones (Config::AudioOutput)
 	bool                               audio_3d         = false; // games may use PS5 3D audio (upstream's --audio-3d, Config::Audio3dEnabled)
 	bool                               home_screen_music = true; // a game's music in the library while its cover has the focus (titleMusic.h)
+	bool                               trophy_notifications = true; // a notification for each trophy earned (Config::trophy_enabled)
+	bool                               network_connected    = false; // games see the device's network connection (Config::network_connected)
+	bool                               emulate_psn          = false; // games see a PSN sign-in (upstream's --emulate-psn, Config::psn_emulation_enabled)
 	bool                               dialog_auto_close    = true;  // a game's system dialog presses its button by itself after 5 s (systemDialog.cpp)
 	bool                               debug_layer      = false; // the D3D12 debug layer
 	bool                               game_output      = false; // the game's printf in the log
@@ -60,6 +68,10 @@ struct AppSettings {
 	// Settings › Developer › Remote Controllers: the DSU servers are asked and shown only while this is on (DsuServersInUse). Off, as it is
 	// still being tested: then nothing in the app mentions DSU.
 	bool dsu_enabled = false;
+	// The settings page, Controller: upstream's vibration intensity and DualSense speaker volume, 0 to 100 % (Config::controller_vibration_intensity,
+	// Config::controller_speaker_volume; 50 % is the game's own speaker volume, 100 % adds 6 dB).
+	uint32_t controller_vibration      = 100;
+	uint32_t controller_speaker_volume = 50;
 	// Debugging, only in the file: the Xbox's shader limits on any GPU (Config::XboxGpuLimitsEnabled).
 	bool xbox_gpu_limits = false;
 	// Debugging, only in the file: which limits of the DXIL compiler xbox_gpu_limits applies (bit 0 shader model 6.4, bit 1 16-bit ops lowered; default 3).
@@ -92,17 +104,35 @@ struct AppSettings {
 	// (Config::AnisotropicFiltering; on).
 	uint32_t texture_lod_bias      = 0;
 	bool     anisotropic_filtering = true;
+	// The settings page, Textures: upstream's options for images the GPU writes in linear layout, and small tiled ones, read back to the game's
+	// memory after each submission (Config::readback_linear_images, Config::readback_tiled_images), and for raw reads of images the GPU wrote
+	// (Config::sync_raw_image_buffers). Off.
+	bool readback_linear_images = false;
+	// The settings page, Textures: bound textures in the GPU's mip statistics (Config::LodStatsEnabled, upstream's --lod-stats). Off.
+	bool lod_stats = false;
+	bool readback_tiled_images  = false;
+	bool accurate_texture_sync  = false;
+	// The settings page, Textures: upstream's --readback-storage-images, images shaders write read back when the game flushes the GPU cache
+	// for the CPU (Config::readback_storage_images). Off.
+	bool readback_storage_images = false;
+	// The settings page, Testing: upstream's command-line flags --playgo-hack (Config::playgo_hack_enabled) and --vr (Config::vr_enabled). Off.
+	bool playgo_fallback    = false;
+	bool virtual_vr_headset = false;
 	bool pro_mode  = false;
 	bool guest_tsc = false;
 	// The settings page, Testing: upstream's --occlusion-queries (Config::occlusion_queries_enabled). Off.
 	bool occlusion_queries = false;
 	// The settings page, Testing: upstream's --tessellation (Config::tessellation_enabled). Off, as upstream: patch draws are skipped.
 	bool tessellation = false;
+	// The settings page, Testing: upstream's --relaxed-shader-float, the GPU's own float operations in shaders (Config::relaxed_shader_float). Off.
+	bool relaxed_shader_float = false;
 	// FSR 3.1, built from the FidelityFX SDK's MIT source). Linear.
 	std::string pssr_upscaler = "Linear";
 	bool fsr_frame_generation = false;
 	// "High" sharpness. Off.
 	std::string fsr1_upscaling = "Off";
+	// Number of draws between host GPU submissions. Zero uses normal batching.
+	uint32_t flush_draws = 0;
 	bool gpu_memory_savings   = true;
 	// The size of the compressed pool in front of the swap file, in MB; 0: none (Config::SwapPoolMb).
 	uint32_t swap_pool_mb     = 0;
