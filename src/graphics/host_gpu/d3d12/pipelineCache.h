@@ -62,6 +62,10 @@ struct RootLayout {
 	// descriptors, the guest buffer table (HostShaderFeatures::guest_pointer_table), which follows
 	// the other tables.
 	bool               guest_table    = false;
+	// The image binding kinds (bit ImageBindingIndex) whose resident image heap arrays the programs
+	// declare (ShaderRecompiler::IR::ImageHeapSpace): one table after the guest buffer table, a
+	// range per kind over the same descriptors.
+	uint64_t           image_heap_kinds = 0;
 	MeshScratch        mesh_scratch   = MeshScratch::None;
 
 	bool operator==(const RootLayout&) const = default;
@@ -73,7 +77,12 @@ struct RootLayout {
 		return (push_constants ? 1u : 0u) + (runtime_data ? 1u : 0u) + (views.empty() ? 0u : 1u) +
 		       (samplers.empty() ? 0u : 1u);
 	}
+	// The root parameter of the image heap table, which follows the guest buffer table.
+	[[nodiscard]] uint32_t ImageHeapParameter() const noexcept {
+		return GuestTableParameter() + (guest_table ? 1u : 0u);
+	}
 	[[nodiscard]] uint32_t MeshScratchParameter() const noexcept {
+		return ImageHeapParameter() + (image_heap_kinds != 0 ? 1u : 0u);
 	}
 
 	void Add(const ShaderRecompiler::IR::CompiledShaderInfo& program, bool program_runtime_data);
@@ -90,6 +99,8 @@ struct RootLayout {
 
 class PipelineCache {
 public:
+	// image_heap: the resident image heap the programs map GPU-indexed image tables to.
+	PipelineCache(GraphicContext& graphics, ShaderRecompiler::IR::ImageHeapSource* image_heap);
 	~PipelineCache();
 	// Whether the device has blend factors for the constant's alpha on color channels (not the Xbox: the pipelines use the
 	// constant color in their place, and SetDynamicState makes that exact where it can).

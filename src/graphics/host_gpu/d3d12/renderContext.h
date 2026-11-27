@@ -15,6 +15,7 @@
 #include "graphics/host_gpu/rangeSet.h"
 #include "graphics/host_gpu/renderer/cache/bufferCache.h"
 #include "graphics/host_gpu/renderer/cache/textureCache.h"
+#include "graphics/host_gpu/renderer/pipeline/imageHeap.h"
 #include "kernel/eventQueue.h"
 
 #include <memory>
@@ -85,6 +86,9 @@ private:
 	RenderExecutor            m_render_executor;
 	CommandScheduler          m_command_scheduler;
 	DescriptorHeap            m_descriptor_heap;
+	PageManager               m_page_manager;
+	// (Before the pipeline cache, which hands it to the program cache, as upstream.)
+	ImageHeap                 m_image_heap;
 	PipelineCache             m_pipeline_cache;
 	ComputeKernels            m_compute_kernels;
 	SamplerCache              m_sampler_cache;
