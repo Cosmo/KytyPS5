@@ -1,6 +1,7 @@
 # UWP app (Windows and Xbox Dev Mode)
 
 
+- **Trophies.** Each game's trophies, how many of each grade are earned, and when. A trophy a game unlocks shows as a system notification with its name (`src/uwp/src/trophyToast.*`); the Xbox takes no picture in notifications, so it shows the app's logo. Selecting the notification opens the trophy: its details over the game while one runs, else the trophies page at it.
 
 ## Design
 
