@@ -11,6 +11,7 @@
 #include "graphics/host_gpu/renderer/debug.h"
 #include "graphics/host_gpu/renderer/pipeline/blendMapping.h"
 #include "graphics/shader/recompiler/ShaderRecompiler.h"
+#include "graphics/shader/recompiler/Tessellation.h"
 #include "graphics/shader/recompiler/backend/spirv/SpirvEmitter.h"
 #include "graphics/shader/recompiler/ir/MeshEmulation.h"
 #include "graphics/shader/shaderCompiler.h"
@@ -25,6 +26,7 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <xxhash.h>
 
 namespace Libs::Graphics {
 
@@ -258,6 +260,10 @@ struct ShaderProgramCache::Impl {
 			    options.stage == ShaderType::TessellationControl) {
 				options.user_data_base = 0;
 			}
+			// (As upstream's 27f290e95: tessellation stages keep the game's wave size.)
+			if (options.stage == ShaderType::Mesh) {
+				options.wave_size = input_info.mesh.wave_size;
+			}
 		} else if constexpr (std::is_same_v<InputInfo, ShaderPixelInputInfo>) {
 			options.stage            = ShaderType::Pixel;
 			options.input_info.pixel = &input_info;
@@ -381,6 +387,8 @@ struct ShaderProgramCache::Impl {
 
 	std::unordered_map<ProgramKey, SourceEntry, ProgramKeyHash> programs;
 	ProgramKey                                                  lookup_key;
+	// The reflected tessellation interfaces by LS/HS pair and VGT configuration (as upstream's pipeline cache keeps them).
+	std::unordered_map<uint64_t, ShaderTessellationInputInfo>   tess_layouts;
 	uint64_t                                                    next_shader_id = 0;
 	ShaderRecompiler::IR::ImageHeapSource*                      image_heap;
 	const ShaderRecompiler::Spirv::Profile                      profile;
@@ -411,7 +419,27 @@ ShaderProgramCache::GraphicsPrograms ShaderProgramCache::GetGraphicsPrograms(
 	const bool tess_active = user_config.GetPrimType() == Prospero::PrimitiveType::kPatch;
 	std::array<ShaderParams, 3> vertex_params;
 	if (tess_active) {
+		// Guest geometry shaders run as host mesh shaders or their compute emulation, which cannot follow tessellation (as in
+		// the Vulkan renderer's PipelineCache::GetGraphicsPrograms): the draw is skipped.
+		if ((context.GetShaderStages() & 0x20u) != 0) {
+			static std::atomic_bool warned = false;
+			if (!warned.exchange(true, std::memory_order_relaxed)) {
+				Log::WriteToConsoleAndLog("Warning: dropping tessellation draws with a geometry shader.\n");
+			}
+			return {};
+		}
 		vertex_params = PrepareTessellationPrograms(vertex_regs, context, vertex_info);
+		// Reflection decodes both programs; the key also covers the VGT fields in tess.
+		const uint64_t layout_key[] = {vertex_params[0].hash, vertex_params[1].hash,
+		                               uint64_t {sh.m_vgtLsHsConfig & 0xfff00u} << 32u | sh.m_vgtTfParam};
+		const auto [layout, inserted] =
+		    m_impl->tess_layouts.try_emplace(XXH3_64bits(layout_key, sizeof(layout_key)), vertex_info[0].tess);
+		if (inserted) {
+			ShaderRecompiler::AnalyzeTessellationPrograms(vertex_params[0].code, vertex_params[1].code, layout->second);
+		}
+		for (auto& stage: vertex_info) {
+			stage.tess = layout->second;
+		}
 	} else {
 		vertex_params[0] = PrepareProgram(vertex_regs, context, user_config, vertex_info[0]);
 	}

@@ -18,6 +18,7 @@
 #include "graphics/host_gpu/renderer/depthRenderTarget.h"
 #include "graphics/host_gpu/renderer/renderDraw.h"
 #include "graphics/shader/recompiler/ir/MeshEmulation.h"
+#include "graphics/shader/recompiler/ir/TessEmulation.h"
 #include "graphics/shader/rectListShader.h"
 
 #include <algorithm>
@@ -497,6 +498,8 @@ std::size_t PipelineCache::RootLayoutHash::operator()(const RootLayout& layout) 
 	Mix(hash, (layout.push_constants ? 1u : 0u) | (layout.runtime_data ? 2u : 0u) |
 	              (layout.graphics ? 4u : 0u) | (layout.heap_indexing ? 8u : 0u) |
 	              (layout.guest_table ? 16u : 0u) |
+	              (static_cast<uint32_t>(layout.mesh_scratch) << 5u) |
+	              (static_cast<uint32_t>(layout.tess_scratch) << 7u));
 	// (Only where there is one: the names of the other pipelines in the driver's library stay.)
 	if (layout.image_heap_kinds != 0) {
 		Mix(hash, static_cast<std::size_t>(layout.image_heap_kinds));
@@ -556,6 +559,7 @@ PipelineCache::PipelineCache(GraphicContext& graphics, IR::ImageHeapSource* imag
 	features.storage_images_as_arrays         = true; // (a 1D or 2D storage view starts at the first layer: Image::UnorderedAccessView)
 	features.realtime_clock_placeholder       = true; // (no shader clock in DXIL)
 	features.speculative_buffer_loads         = true; // (buffer views read 0 past their end: far fewer blocks for the driver to compile)
+	features.tess_compute_emulation           = true; // (the Series X's tessellator emits no domain points: compute passes on both devices, one path)
 	features.compute_lod_from_quads           = !m_compiler.SupportsComputeDerivatives(); // (derivatives in compute shaders: shader model 6.6)
 	// 64-bit image atomics under a lock; they would need shader model 6.6 and its typed 64-bit atomics. (The lock words are in the
 	// guest buffer table.)
@@ -1008,6 +1012,35 @@ ID3D12RootSignature* PipelineCache::GetRootSignature(const RootLayout& layout) {
 			parameters.push_back(parameter);
 		}
 	}
+	// The buffers of a tessellated draw: root descriptors at the registers the emitter gives them (IR::TessEmulation).
+	if (layout.tess_scratch != RootLayout::TessScratch::None) {
+		using Emulation = IR::TessEmulation;
+		using Scratch   = RootLayout::TessScratch;
+		const auto add  = [&](uint32_t space, bool write) {
+			D3D12_ROOT_PARAMETER1 parameter {};
+			parameter.ParameterType             = write ? D3D12_ROOT_PARAMETER_TYPE_UAV : D3D12_ROOT_PARAMETER_TYPE_SRV;
+			parameter.Descriptor.ShaderRegister = 0;
+			parameter.Descriptor.RegisterSpace  = space;
+			parameter.Descriptor.Flags          = D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE;
+			// (The graphics pipelines' buffers are read or written by their vertex stage only.)
+			parameter.ShaderVisibility = layout.tess_scratch == Scratch::Hull ? D3D12_SHADER_VISIBILITY_ALL : D3D12_SHADER_VISIBILITY_VERTEX;
+			parameters.push_back(parameter);
+		};
+		add(Emulation::ParamSpace, false);
+		switch (layout.tess_scratch) {
+			case Scratch::Capture: add(Emulation::CaptureSpace, true); break;
+			case Scratch::Hull:
+				add(Emulation::CaptureSpace, false);
+				add(Emulation::SlotSpace, false);
+				add(Emulation::RecordSpace, true);
+				break;
+			case Scratch::Domain:
+				add(Emulation::RecordSpace, false);
+				add(Emulation::PointSpace, false);
+				break;
+			case Scratch::None: break;
+		}
+	}
 
 	D3D12_VERSIONED_ROOT_SIGNATURE_DESC desc {};
 	desc.Version                = D3D_ROOT_SIGNATURE_VERSION_1_1;
@@ -1104,7 +1137,42 @@ PipelineCache::Pipeline& PipelineCache::GetMeshComputePipeline(const ShaderVerte
 	return *found->second;
 }
 
+PipelineCache::Pipeline& PipelineCache::GetTessHullPipeline(const ShaderVertexInputInfo& hull_info) {
+	const auto& program = *hull_info.stage.module;
+	// (Translate locks the cache itself. The emitter made the HS a compute shader.)
+	const auto*         shader_ptr = Translate(program, ShaderType::Compute);
+	static const Shader skipped;
+	const auto&         shader = shader_ptr != nullptr ? *shader_ptr : skipped;
+	Common::LockGuard   lock(m_mutex);
+	auto [found, inserted] = m_compute_pipelines.try_emplace(program.id);
+	if (!inserted) {
+		return *found->second;
+	}
+	KYTY_PROFILER_BLOCK("D3D12 create hull compute pipeline");
+	auto pipeline = std::make_unique<Pipeline>();
+	NameNewPipeline(*pipeline, fmt::format("hs as cs {:x}", program.id));
+	pipeline->trace.dxil = {&shader.dxil};
+	pipeline->layout.Add(program.info, shader.dxil.requires_runtime_data);
+	pipeline->layout.tess_scratch = RootLayout::TessScratch::Hull;
+	pipeline->root_signature      = GetRootSignature(pipeline->layout);
+	if (!shader.dxil.IsValid() || pipeline->root_signature == nullptr) {
+		found->second = std::move(pipeline);
+		return *found->second;
+	}
+
+	ComputePipelineStream stream {};
+	stream.root.value = pipeline->root_signature;
+	stream.cs.value   = Bytecode(shader.dxil);
+	PipelineName name;
 	name.Add(RootNameHash(pipeline->layout, pipeline->root_signature));
+	name.Add(stream.cs.value);
+	const auto loaded_before = m_loaded_pipelines;
+	pipeline->pipeline = LoadOrCreate(name.Get(L'C'), {sizeof(stream), &stream}, {&shader.dxil});
+	CountNewPipeline(loaded_before, shader.from_cache);
+	found->second = std::move(pipeline);
+	return *found->second;
+}
+
 // Debugging (shader_override in kyty-uwp.json): the file <size>.<stage>.dxil of the folder, when there is one, replaces `shader`; <size> is the size in
 // bytes of the pipeline's pixel program's SPIR-V. True when it did.
 static bool OverrideShader(const D3D12::DxilCompiler& compiler, const std::filesystem::path& folder, size_t size, const char* stage,
@@ -1192,15 +1260,21 @@ const PipelineCache::LinkedPrograms& PipelineCache::Link(const GraphicsPrograms&
 std::unique_ptr<PipelineCache::Pipeline>
 PipelineCache::CreateGraphicsPipeline(const GraphicsKey& key, const ShaderVertexInputInfo& vs_input_info,
                                       const ShaderPixelInputInfo* ps_input_info,
+                                      const GraphicsPrograms& programs, TessRole role) {
 	const auto& params    = key.state.static_params;
 	const bool  mesh      = vs_input_info.stage.module->info.stage == ShaderType::Mesh;
 	// A mesh program run as a compute shader is drawn like any vertex stage (the one that reads its
 	// records), from a pipeline of its own.
 	const bool  emulated  = mesh && vs_input_info.mesh.compute_emulation;
 	const bool  native_mesh = mesh && !emulated;
+	// Mesh programs expand rect lists themselves. (A tessellated draw's topology is a patch list too.)
+	const bool  rect_list = !mesh && role == TessRole::None && params.topology == vk::PrimitiveTopology::ePatchList;
 	auto pipeline             = std::make_unique<Pipeline>();
 	pipeline->layout.graphics = true;
+	const char* vertex_name = mesh ? "ms" : role == TessRole::Capture ? "ls" : role == TessRole::Domain ? "ds" : "vs";
 	NameNewPipeline(*pipeline, ps_input_info != nullptr
+	                               ? fmt::format("{} {:x} ps {:x}", vertex_name, programs.vertex[0].id, programs.pixel.id)
+	                               : fmt::format("{} {:x}", vertex_name, programs.vertex[0].id));
 	pipeline->trace.dxil  = {&linked.vertex};
 	pipeline->trace.spirv = {emulated ? programs.vertex[0].mesh_fetch : programs.vertex[0].spirv};
 	if (linked.watched) {
@@ -1242,13 +1316,20 @@ PipelineCache::CreateGraphicsPipeline(const GraphicsKey& key, const ShaderVertex
 	if (ps_input_info != nullptr) {
 		pipeline->layout.Add(ps_input_info->stage.module->info, linked.pixel.requires_runtime_data);
 	}
+	pipeline->layout.tess_scratch = role == TessRole::Capture  ? RootLayout::TessScratch::Capture
+	                                : role == TessRole::Domain ? RootLayout::TessScratch::Domain
+	                                                           : RootLayout::TessScratch::None;
 	// The vertex stage reads the user clip planes from the push constants (PushData::UserClipPlaneDword).
 	pipeline->layout.push_constants = pipeline->layout.push_constants || vs_input_info.user_clip_planes != 0;
 	pipeline->root_signature = GetRootSignature(pipeline->layout);
 		return pipeline; // reported where it failed; the draws that need it are skipped
 	}
 
+	// Vertex attributes: spirv_to_dxil names the input at location N TEXCOORD<N>. (A domain draw has none: the TES reads its
+	// domain point and its patch's record.)
 	const auto&                           vertex_input = key.state.vertex_input;
+	std::vector<D3D12_INPUT_ELEMENT_DESC> elements(role == TessRole::Domain ? 0u : vertex_input.attribute_count);
+	for (uint32_t index = 0; index < elements.size(); index++) {
 		const auto& attribute = vertex_input.attributes[index];
 		const auto  registers = vs_input_info.resources_dst[index].registers_num;
 		const auto  compiled  = vs_input_info.stage.module->info.info.vertex_fetch_components[index];
@@ -1303,7 +1384,10 @@ PipelineCache::CreateGraphicsPipeline(const GraphicsKey& key, const ShaderVertex
 	const auto emulated_topology = vs_input_info.mesh.output_primitive_size == 1u ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT
 	                               : vs_input_info.mesh.output_primitive_size == 2u ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE
 	                                                                                : D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+	stream.topology.value     = role == TessRole::Capture  ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT
+	                            : role == TessRole::Domain ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE
 	                            : emulated                 ? emulated_topology
+	                                                       : TopologyType(params.topology);
 
 	const auto loaded_before = m_loaded_pipelines;
 	pipeline->pipeline = LoadOrCreate(GraphicsPipelineName(stream, elements, root_layout_hash),
@@ -1404,6 +1488,39 @@ void PipelineCache::SetOutputState(Stream& stream, const GraphicsKey& key) const
 	if (auto found = m_graphics_pipelines.find(key); found != m_graphics_pipelines.end()) {
 		return *found->second;
 	}
+	// A tessellated draw's own draw is its domain draw: the TES is its vertex stage (IR::TessEmulation).
+	const bool tessellation = vertex_info.size() == 3;
+	auto       stage_programs = programs;
+	if (tessellation) {
+		stage_programs.vertex[0] = programs.vertex[2];
+	}
+	auto pipeline = CreateGraphicsPipeline(key, tessellation ? vertex_info[2] : vs_input_info, ps_input_info, stage_programs,
+	                                       tessellation ? TessRole::Domain : TessRole::None);
+	auto [found, inserted] = m_graphics_pipelines.emplace(key, std::move(pipeline));
+	EXIT_IF(!inserted);
+	return *found->second;
+}
+
+PipelineCache::Pipeline& PipelineCache::GetTessCapturePipeline(CommandBuffer& command, const DrawRenderState& state) {
+	KYTY_PROFILER_BLOCK("PipelineCache::GetTessCapturePipeline");
+	const auto& local = state.vertex_info[0];
+	EXIT_IF(local.stage.module == nullptr);
+	GraphicsPrograms programs;
+	programs.vertex[0] = *local.stage.module;
+	const std::array<uint64_t, 3> vertex_ids {programs.vertex[0].id, 0, 0};
+	// Points without targets: they rasterize nothing.
+	const RenderDepthInfo no_depth {};
+	GraphicsKey           key;
+	key.state         = MakeGraphicsPipelineKey(m_graphics, {}, no_depth, std::span {&local, 1}, command, nullptr,
+	                                            vk::PrimitiveTopology::ePointList, false, vertex_ids, 0);
+	key.depth_stencil = DepthStencilDesc(no_depth, key.state.rendering);
+	key.strip_cut     = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
+
+	Common::LockGuard lock(m_mutex);
+	if (auto found = m_graphics_pipelines.find(key); found != m_graphics_pipelines.end()) {
+		return *found->second;
+	}
+	auto pipeline = CreateGraphicsPipeline(key, local, nullptr, programs, TessRole::Capture);
 	auto [found, inserted] = m_graphics_pipelines.emplace(key, std::move(pipeline));
 	EXIT_IF(!inserted);
 	return *found->second;

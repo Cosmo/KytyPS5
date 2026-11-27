@@ -211,6 +211,13 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	ShowUserData(state);
 		SaveSettings(state->settings);
 		ShowUserData(state);
+	AddSwitch(
+	    testing, explanation, L"Tessellation", settings.tessellation,
+	    [state, save](bool on) {
+		    state->settings.tessellation = on;
+		    save();
+	    },
+	    {L"Draws the surfaces games refine on the GPU, such as water and terrain.", L"When off, those surfaces are not drawn."});
 
 	// Back: B, Escape or the window's back button (shown while the page is open).
 		if (!state->left) {

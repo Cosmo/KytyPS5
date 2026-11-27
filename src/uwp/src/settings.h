@@ -65,6 +65,8 @@ struct AppSettings {
 	// (Config::AnisotropicFiltering; on).
 	uint32_t texture_lod_bias      = 0;
 	bool     anisotropic_filtering = true;
+	// The settings page, Testing: upstream's --tessellation (Config::tessellation_enabled). Off, as upstream: patch draws are skipped.
+	bool tessellation = false;
 	bool gpu_memory_savings   = true;
 	// The size of the compressed pool in front of the swap file, in MB; 0: none (Config::SwapPoolMb).
 	uint32_t swap_pool_mb     = 0;

@@ -61,6 +61,7 @@ AppSettings LoadSettings() {
 	read("vsync", settings.vsync);
 	read("user_name", settings.user_name);
 	read("console_language", settings.console_language);
+	read("tessellation", settings.tessellation);
 	read("debug_layer", settings.debug_layer);
 	read("game_output", settings.game_output);
 	read("d3d12_selftest", settings.d3d12_selftest);
@@ -108,6 +109,7 @@ void SaveSettings(const AppSettings& settings) {
 	json["vsync"]            = settings.vsync;
 	json["user_name"]        = settings.user_name;
 	json["console_language"] = settings.console_language;
+	json["tessellation"]           = settings.tessellation;
 	json["debug_layer"]      = settings.debug_layer;
 	json["game_output"]      = settings.game_output;
 	json["d3d12_selftest"]   = settings.d3d12_selftest;
