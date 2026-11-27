@@ -88,3 +88,9 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | D3D12: upstream's stencil-only targets | A stencil-only depth target is the stencil plane of a D32+S8 resource, with upstream's image aspect helpers | none | No test recorded |
 | D3D12: upstream's resident image heap | Shaders that index a guest image table by a GPU-computed offset sample one array of resident images through slot words, as upstream's Vulkan renderer does | `CMakeLists.txt`, `renderer/image/image.h`, `renderer/pipeline/imageHeap.*`, `spirv/spirvEmitterMemoryHelpers.cpp`, `spirv/spirvEmitterModule.cpp`, `recompiler/ir/ShaderIR.h` | No test recorded |
 | D3D12: upstream's volume copies and stencil planes | Volume copies and stencil plane copies as upstream's | none | No test recorded |
+
+## D3D12: shaders
+
+| Change | What | Upstream files touched | Checked |
+| --- | --- | --- | --- |
+| D3D12: 64-bit atomics under a lock | Shader model 6.4 has no 64-bit atomics: image, buffer and shared memory atomics take a lock word of a 4 MB table and work on two dwords; 64-bit reads take the same lock | `recompiler/ir/` (1), `renderer/pipeline/` (1), `spirv/` (5) | Series X: a game's shader translates and runs |

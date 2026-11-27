@@ -424,6 +424,14 @@ void RootLayout::Add(const IR::CompiledShaderInfo& program, bool program_runtime
 	const bool table = ShaderRecompiler::GetHostShaderFeatures().guest_pointer_table;
 	// (Resident image heaps read their slot words by address too.)
 	const bool reads_address = program.info.uses_dma || program.info.uses_device_address || program.info.uses_image_heap;
+	// The lock words of emulated 64-bit image atomics are in the guest buffer table too.
+	if (ShaderRecompiler::GetHostShaderFeatures().image_atomic64_lock) {
+		guest_table = guest_table || std::ranges::any_of(program.info.images, [](const IR::ImageResource& image) { return image.atomic64; });
+	}
+	// (So are those of 64-bit buffer and group shared memory atomics.)
+	if (ShaderRecompiler::GetHostShaderFeatures().int64_atomics_lock) {
+		guest_table = guest_table || program.info.buffer_int64_atomics || program.info.shared_int64_atomics;
+	}
 	// The image heap's arrays, which the SPIR-V emitter's DefineDescriptors declares per kind.
 	for (const auto& image: program.info.images) {
 		if (image.heap && image.indirect_resources.empty()) {
@@ -528,6 +536,10 @@ PipelineCache::PipelineCache(GraphicContext& graphics, IR::ImageHeapSource* imag
 	features.integer_sample_as_fetch          = true; // (DXIL samples float, unorm and snorm resources only)
 	features.storage_images_as_arrays         = true; // (a 1D or 2D storage view starts at the first layer: Image::UnorderedAccessView)
 	features.compute_lod_from_quads           = !m_compiler.SupportsComputeDerivatives(); // (derivatives in compute shaders: shader model 6.6)
+	// 64-bit image atomics under a lock; they would need shader model 6.6 and its typed 64-bit atomics. (The lock words are in the
+	// guest buffer table.)
+	features.image_atomic64_lock = features.guest_pointer_table;
+	features.int64_atomics_lock  = features.guest_pointer_table; // (buffers and group shared memory, likewise)
 	ShaderRecompiler::SetHostShaderFeatures(features);
 #if defined(KYTY_PLATFORM_UWP)
 	// Constant-alpha blend factors fail at pipeline creation on the Xbox (E_INVALIDARG, guard G4): the constant color factors stand in.

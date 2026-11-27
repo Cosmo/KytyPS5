@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <type_traits>
 #include <utility>
 
 namespace Libs::Graphics::ShaderRecompiler::Spirv::Emitter {
@@ -1131,6 +1132,12 @@ uint32_t LoadIndirectFormatted(ValueEmitContext& ctx, const IndirectBufferAccess
 	return ConstructU32Composite(state, components, values);
 }
 
+template <typename Apply>
+uint32_t EmitLockedAtomic64(EmitterState& state, uint32_t key, uint32_t low, uint32_t high,
+                            spv::Scope scope, spv::MemorySemanticsMask memory, Apply&& apply);
+
+constexpr uint32_t BufferAtomic64LockSalt = 0x51ed270bu;
+
 uint32_t LoadRawBuffer(ValueEmitContext& ctx, const IR::Inst& inst, const IR::MemoryInfo& mem,
                        const MemoryResourceAccess& resource, uint32_t components) {
 	auto&      state  = ctx.state;
@@ -1146,11 +1153,16 @@ uint32_t LoadRawBuffer(ValueEmitContext& ctx, const IR::Inst& inst, const IR::Me
 
 	const auto first  = ByteAddress(ctx, inst, mem, resource.byte_offset);
 	const auto second = ByteAddress(ctx, inst, RebaseRawComponent(mem, 1), resource.byte_offset);
-	const auto wide =
-	    PrepareStorageBufferResourceAccess(state, mem, state.storage_buffers[3],
-	                                       resource.non_uniform ? resource.descriptor_index : 0u);
+	const bool locked = GetHostShaderFeatures().int64_atomics_lock;
+	const auto wide   = locked ? resource
+	                           : PrepareStorageBufferResourceAccess(
+	                                 state, mem, state.storage_buffers[3],
+	                                 resource.non_uniform ? resource.descriptor_index : 0u);
 	const auto index =
 	    Binary(state, spv::OpShiftRightLogical, TypeU32(state), first, ConstantU32(state, 3));
+	const auto low = locked ? Binary(state, spv::OpShiftRightLogical, TypeU32(state), first,
+	                                 ConstantU32(state, 2)) : 0u;
+	const auto high = locked ? EmitAddU32(state, low, ConstantU32(state, 1)) : 0u;
 	auto atomic =
 	    Binary(state, spv::OpIEqual, TypeBool(state),
 	           Binary(state, spv::OpBitwiseAnd, TypeU32(state), first, ConstantU32(state, 7)),
@@ -1158,24 +1170,36 @@ uint32_t LoadRawBuffer(ValueEmitContext& ctx, const IR::Inst& inst, const IR::Me
 	atomic = AndCondition(state, atomic,
 	                      Binary(state, spv::OpIEqual, TypeBool(state), second,
 	                             EmitAddU32(state, first, ConstantU32(state, 4))));
-	// The 64-bit alias requires the entire pair; partial and swizzled reads retain DWORD bounds.
-	atomic = AndCondition(state, atomic, EmitMemoryElementInBounds(state, wide, index));
+	// Only aligned, fully in-bounds pairs can use a single synchronized read.
+	atomic = AndCondition(state, atomic, EmitMemoryElementInBounds(state, wide, locked ? high : index));
 	const auto atomic_label = state.builder.AllocateId(), scalar_label = state.builder.AllocateId();
 	const auto merge = state.builder.AllocateId();
 	state.builder.AddFunction(spv::OpSelectionMerge, merge, spv::SelectionControlMaskNone);
 	state.builder.AddFunction(spv::OpBranchConditional, atomic, atomic_label, scalar_label);
 	EmitLabel(state, atomic_label);
-	const auto pointer = EmitStorageBufferElementPointer(
-	    state, wide, index, TypeStorageBufferElementPointer(state, 64));
-	const auto snapshot = state.builder.AllocateId();
-	state.builder.AddFunction(spv::OpAtomicLoad, TypeU64(state), snapshot, pointer,
-	                          ConstantU32(state, spv::ScopeDevice),
-	                          ConstantU32(state, spv::MemorySemanticsAcquireMask |
-	                                                 spv::MemorySemanticsUniformMemoryMask));
+	uint32_t snapshot;
+	if (locked) {
+		const auto key = Binary(state, spv::OpBitwiseXor, TypeU32(state), index,
+		                        ConstantU32(state, BufferAtomic64LockSalt));
+		const auto type = TypeStorageBufferElementPointer(state, 32);
+		const auto low_pointer = EmitStorageBufferElementPointer(state, wide, low, type);
+		const auto high_pointer = EmitStorageBufferElementPointer(state, wide, high, type);
+		snapshot = EmitLockedAtomic64(state, key, low_pointer, high_pointer, spv::ScopeDevice,
+		                              spv::MemorySemanticsUniformMemoryMask, nullptr);
+	} else {
+		const auto pointer = EmitStorageBufferElementPointer(
+		    state, wide, index, TypeStorageBufferElementPointer(state, 64));
+		snapshot = state.builder.AllocateId();
+		state.builder.AddFunction(spv::OpAtomicLoad, TypeU64(state), snapshot, pointer,
+		                          ConstantU32(state, spv::ScopeDevice),
+		                          ConstantU32(state, spv::MemorySemanticsAcquireMask |
+		                                                 spv::MemorySemanticsUniformMemoryMask));
+	}
 	const std::array<uint32_t, 4> words {
 	    EmitCompositeExtractU64(state, snapshot, IR::Value(0u)),
 	    EmitCompositeExtractU64(state, snapshot, IR::Value(1u))};
 	const auto pair = ConstructU32Composite(state, 2, words);
+	const auto pair_exit = state.current_label;
 	state.builder.AddFunction(spv::OpBranch, merge);
 	EmitLabel(state, scalar_label);
 	const auto fallback    = scalar();
@@ -1183,7 +1207,7 @@ uint32_t LoadRawBuffer(ValueEmitContext& ctx, const IR::Inst& inst, const IR::Me
 	state.builder.AddFunction(spv::OpBranch, merge);
 	EmitLabel(state, merge);
 	const auto result = state.builder.AllocateId();
-	state.builder.AddFunction(spv::OpPhi, TypeU32Composite(state, 2), result, pair, atomic_label,
+	state.builder.AddFunction(spv::OpPhi, TypeU32Composite(state, 2), result, pair, pair_exit,
 	                          fallback, scalar_exit);
 	return result;
 }
@@ -1674,9 +1698,132 @@ uint32_t EmitAtomic32(ValueEmitContext& ctx, const IR::Inst& inst) {
 	});
 }
 
+namespace {
+
+// HostShaderFeatures::int64_atomics_lock: a 64-bit atomic on the dwords `low` and `high` as a critical section under a lock word of
+// the guest buffer table (IR::ImageAtomic64LockSlot, shared with the image atomics; `key` picks it), as EmitLockedImageAtomic64: the
+// lane that gets the lock reads both dwords, writes what `apply` makes of them and releases the lock in the same iteration, so lanes
+// of one wave that want the same lock take turns instead of waiting for each other forever. The dwords are read and written with
+// 32-bit atomics (at `scope`, in the memory `memory` names), which other units see at once. Gives the old value.
+template <typename Apply>
+uint32_t EmitLockedAtomic64(EmitterState& state, uint32_t key, uint32_t low, uint32_t high, spv::Scope scope,
+                            spv::MemorySemanticsMask memory, Apply&& apply) {
+	EXIT_IF(state.guest_buffer_table == 0);
+	const auto index = Binary(state, spv::OpBitwiseAnd, TypeU32(state),
+	                          Binary(state, spv::OpIMul, TypeU32(state), key, ConstantU32(state, 0x9e3779b1u)),
+	                          ConstantU32(state, IR::ImageAtomic64LockCount - 1u));
+	const auto lock = state.builder.AllocateId();
+	state.builder.AddFunction(spv::OpAccessChain, TypeStorageBufferElementPointer(state, 32), lock, state.guest_buffer_table,
+	                          ConstantU32(state, IR::ImageAtomic64LockSlot), ConstantU32(state, 0), index);
+	const auto device  = ConstantU32(state, spv::ScopeDevice);
+	const auto words   = ConstantU32(state, scope);
+	const auto none    = ConstantU32(state, spv::MemorySemanticsMaskNone);
+	const auto acquire = ConstantU32(state, spv::MemorySemanticsAcquireMask | spv::MemorySemanticsUniformMemoryMask | memory);
+	const auto release = ConstantU32(state, spv::MemorySemanticsReleaseMask | spv::MemorySemanticsUniformMemoryMask | memory);
+	const auto entry       = state.current_label;
+	const auto header      = state.builder.AllocateId();
+	const auto body        = state.builder.AllocateId();
+	const auto locked      = state.builder.AllocateId();
+	const auto after       = state.builder.AllocateId();
+	const auto cont        = state.builder.AllocateId();
+	const auto merge       = state.builder.AllocateId();
+	const auto done        = state.builder.AllocateId();
+	const auto result      = state.builder.AllocateId();
+	const auto done_next   = state.builder.AllocateId();
+	const auto result_next = state.builder.AllocateId();
+	state.builder.AddFunction(spv::OpBranch, header);
+
+	EmitLabel(state, header);
+	state.builder.AddFunction(spv::OpPhi, TypeBool(state), done, ConstantBool(state, false), entry, done_next, cont);
+	state.builder.AddFunction(spv::OpPhi, TypeU64(state), result, ConstantU64(state, 0), entry, result_next, cont);
+	state.builder.AddFunction(spv::OpLoopMerge, merge, cont, spv::LoopControlMaskNone);
+	state.builder.AddFunction(spv::OpBranchConditional, done, merge, body);
+
+	EmitLabel(state, body);
+	const auto previous = state.builder.AllocateId();
+	state.builder.AddFunction(spv::OpAtomicCompareExchange, TypeU32(state), previous, lock, device, acquire, none,
+	                          ConstantU32(state, 1), ConstantU32(state, 0));
+	const auto got = Binary(state, spv::OpIEqual, TypeBool(state), previous, ConstantU32(state, 0));
+	state.builder.AddFunction(spv::OpSelectionMerge, after, spv::SelectionControlMaskNone);
+	state.builder.AddFunction(spv::OpBranchConditional, got, locked, after);
+
+	EmitLabel(state, locked);
+	const auto read = [&](uint32_t pointer) {
+		const auto value = state.builder.AllocateId();
+		state.builder.AddFunction(spv::OpAtomicOr, TypeU32(state), value, pointer, words, none, ConstantU32(state, 0));
+		return value;
+	};
+	const auto old = PackU64(state, read(low), read(high));
+	if constexpr (std::is_invocable_v<Apply, uint32_t>) {
+		const auto updated = Unary(state, spv::OpBitcast, TypeU32Vector(state, 2), apply(old));
+		for (const auto [pointer, component]: {std::pair {low, 0u}, std::pair {high, 1u}}) {
+			const auto word = state.builder.AllocateId();
+			state.builder.AddFunction(spv::OpCompositeExtract, TypeU32(state), word, updated, component);
+			const auto previous_word = state.builder.AllocateId();
+			state.builder.AddFunction(spv::OpAtomicExchange, TypeU32(state), previous_word, pointer, words, none, word);
+		}
+	}
+	const auto released = state.builder.AllocateId();
+	state.builder.AddFunction(spv::OpAtomicExchange, TypeU32(state), released, lock, device, release, ConstantU32(state, 0));
+	const auto locked_exit = state.current_label;
+	state.builder.AddFunction(spv::OpBranch, after);
+
+	EmitLabel(state, after);
+	state.builder.AddFunction(spv::OpPhi, TypeBool(state), done_next, ConstantBool(state, true), locked_exit,
+	                          ConstantBool(state, false), body);
+	state.builder.AddFunction(spv::OpPhi, TypeU64(state), result_next, old, locked_exit, result, body);
+	state.builder.AddFunction(spv::OpBranch, cont);
+
+	EmitLabel(state, cont);
+	state.builder.AddFunction(spv::OpBranch, header);
+
+	EmitLabel(state, merge);
+	return result;
+}
+
+// What a 64-bit atomic writes, from the old value (EmitLockedAtomic64).
+uint32_t Atomic64Result(ValueEmitContext& ctx, const IR::Inst& inst, uint32_t old) {
+	auto&      state = ctx.state;
+	const auto u64   = TypeU64(state);
+	switch (inst.GetOpcode()) {
+		case IR::ValueOpcode::BufferAtomicSwap64: return ctx.Arg(inst, inst.NumArgs() - 2);
+		case IR::ValueOpcode::BufferAtomicAnd64: return Binary(state, spv::OpBitwiseAnd, u64, old, ctx.Arg(inst, inst.NumArgs() - 2));
+		case IR::ValueOpcode::BufferAtomicOr64: return Binary(state, spv::OpBitwiseOr, u64, old, ctx.Arg(inst, inst.NumArgs() - 2));
+		case IR::ValueOpcode::SharedAtomicIAdd64: return Binary(state, spv::OpIAdd, u64, old, ctx.Arg(inst, 1));
+		case IR::ValueOpcode::SharedAtomicOr64: return Binary(state, spv::OpBitwiseOr, u64, old, ctx.Arg(inst, 1));
+		case IR::ValueOpcode::SharedAtomicUMax64:
+			return Select(state, u64, Binary(state, spv::OpUGreaterThan, TypeBool(state), ctx.Arg(inst, 1), old), ctx.Arg(inst, 1), old);
+		case IR::ValueOpcode::SharedAtomicCmpSwap64:
+			// RDNA2 DS compares DATA and stores DATA2.
+			return Select(state, u64, Binary(state, spv::OpIEqual, TypeBool(state), old, ctx.Arg(inst, 1)), ctx.Arg(inst, 2), old);
+		default: ctx.Fail(inst, "is a 64-bit atomic without an emulation");
+	}
+}
+
+} // namespace
+
 uint32_t EmitBufferAtomic64(ValueEmitContext& ctx, const IR::Inst& inst) {
 	const auto& mem   = ctx.Memory(inst);
 	auto&       state = ctx.state;
+	if (GetHostShaderFeatures().int64_atomics_lock) {
+		return EmitValueOrDefaultIfCondition(state, ctx.Arg(inst, inst.NumArgs() - 1), TypeU64(state), ConstantU64(state, 0), [&]() {
+			const auto resource = PrepareStorageBufferResourceAccess(state, mem, state.storage_buffers[2]);
+			const auto qword    = Binary(state, spv::OpShiftRightLogical, TypeU32(state), ByteAddress(ctx, inst, mem), ConstantU32(state, 3u));
+			const auto low      = Binary(state, spv::OpShiftLeftLogical, TypeU32(state), qword, ConstantU32(state, 1u));
+			const auto high     = Binary(state, spv::OpIAdd, TypeU32(state), low, ConstantU32(state, 1u));
+			return EmitValueOrDefaultIfCondition(state, EmitMemoryElementInBounds(state, resource, high), TypeU64(state),
+			                                     ConstantU64(state, 0), [&]() {
+				                                     const auto pointer = [&](uint32_t dword) {
+					                                     return EmitStorageBufferElementPointer(state, resource, dword,
+					                                                                            TypeStorageBufferElementPointer(state, 32));
+				                                     };
+				                                     return EmitLockedAtomic64(
+				                                         state, Binary(state, spv::OpBitwiseXor, TypeU32(state), qword, ConstantU32(state, BufferAtomic64LockSalt)),
+				                                         pointer(low), pointer(high), spv::ScopeDevice, spv::MemorySemanticsUniformMemoryMask,
+				                                         [&](uint32_t old) { return Atomic64Result(ctx, inst, old); });
+			                                     });
+		});
+	}
 	return EmitValueOrDefaultIfCondition(
 	    state, ctx.Arg(inst, inst.NumArgs() - 1), TypeU64(state), ConstantU64(state, 0), [&]() {
 		    const auto resource =
@@ -1707,6 +1854,27 @@ void EmitSharedAtomic64(ValueEmitContext& ctx, const IR::Inst& inst) {
 	const auto in_bounds = Binary(state, spv::OpULessThan, TypeBool(state), index,
 	                              ConstantU32(state, LdsDwordCount(state) / 2u));
 	const auto active = EmitLogicalAndBool(state, ctx.Arg(inst, inst.NumArgs() - 1), in_bounds);
+	if (GetHostShaderFeatures().int64_atomics_lock) {
+		// Two dwords of the 32-bit view under a lock (EmitLockedAtomic64).
+		const auto emit_locked = [&]() {
+			const auto access = PrepareMemoryResourceAccess(state, mem);
+			const auto low    = Binary(state, spv::OpShiftLeftLogical, TypeU32(state), index, ConstantU32(state, 1u));
+			const auto high   = Binary(state, spv::OpIAdd, TypeU32(state), low, ConstantU32(state, 1u));
+			const bool buffer = state.lds_storage_class == spv::StorageClassStorageBuffer;
+			return EmitLockedAtomic64(
+			    state, Binary(state, spv::OpBitwiseXor, TypeU32(state), index, ConstantU32(state, 0x2545f491u)),
+			    EmitMemoryElementPointer(state, access, low), EmitMemoryElementPointer(state, access, high),
+			    buffer ? spv::ScopeDevice : spv::ScopeWorkgroup,
+			    buffer ? spv::MemorySemanticsUniformMemoryMask : spv::MemorySemanticsWorkgroupMemoryMask,
+			    [&](uint32_t old) { return Atomic64Result(ctx, inst, old); });
+		};
+		if (inst.HasUses()) {
+			ctx.Define(inst, EmitValueOrDefaultIfCondition(state, active, TypeU64(state), ConstantU64(state, 0), emit_locked));
+		} else {
+			EmitIfCondition(state, active, emit_locked);
+		}
+		return;
+	}
 	const auto emit = [&]() {
 		auto native_index = index;
 		auto semantics = spv::MemorySemanticsWorkgroupMemoryMask;
@@ -1907,6 +2075,9 @@ void EmitLoadMemory(ValueEmitContext& ctx, const IR::Inst& inst) {
 	const auto buffer_components = IR::BufferComponentCount(op);
 	const auto shared_components = IR::SharedComponentCount(op);
 	const auto address_info      = IR::AddressOpcodeInfoOf(op);
+	const bool locked_pair = GetHostShaderFeatures().int64_atomics_lock && mem.IsCoherentBufferPairLoad(op);
+	const SpeculativeLoads speculative(ctx.state, mem.kind == IR::ResourceKind::ScalarBuffer ||
+	                                                (mem.kind == IR::ResourceKind::Buffer && !locked_pair));
 	uint32_t   value;
 	if (mem.kind == IR::ResourceKind::FlatLocal)
 		value = LoadLocalFlat(ctx, inst);
