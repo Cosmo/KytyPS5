@@ -487,6 +487,16 @@ VertexInputScalarKind VertexParameterScalarKind(const EmitterState& state, uint3
 		return VertexInputScalarKind::Float;
 	}
 
+	const auto format = state.input_info.vertex->resources[location].Format();
+	if (GetHostShaderFeatures().vertex_formats_as_integers) {
+		switch (Format::GetVertexIntegerRead(format)) {
+			case Format::VertexIntegerRead::Uscaled: return VertexInputScalarKind::UscaledAsUint;
+			case Format::VertexIntegerRead::Sscaled: return VertexInputScalarKind::SscaledAsSint;
+			case Format::VertexIntegerRead::Snorm10: return VertexInputScalarKind::Snorm10AsUint;
+			case Format::VertexIntegerRead::None: break;
+		}
+	}
+	switch (Format::GetFormatComponentType(format)) {
 		case Format::ComponentType::Uint: return VertexInputScalarKind::Uint;
 		case Format::ComponentType::Sint: return VertexInputScalarKind::Sint;
 		default: return VertexInputScalarKind::Float;
@@ -499,6 +509,11 @@ uint32_t VertexParameterComponentCount(const InputBinding& input) {
 
 uint32_t VertexParameterScalarType(EmitterState& state, VertexInputScalarKind kind) {
 	switch (kind) {
+		case VertexInputScalarKind::Sint:
+		case VertexInputScalarKind::SscaledAsSint: return TypeI32(state);
+		case VertexInputScalarKind::Uint:
+		case VertexInputScalarKind::UscaledAsUint:
+		case VertexInputScalarKind::Snorm10AsUint: return TypeU32(state);
 		case VertexInputScalarKind::Float:
 		default: return TypeF32(state);
 	}
