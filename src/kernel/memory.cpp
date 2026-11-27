@@ -879,6 +879,8 @@ void ReadGuestMemory(uint64_t vaddr, void* data, uint64_t size) {
 
 uint64_t ClampRangeSize(uint64_t vaddr, uint64_t size, bool span_holes) {
 	EXIT_IF(g_virtual_ranges == nullptr);
+	// The backing table covers section-backed pages. Lazy and private mappings still use the
+	// virtual ranges. For large spans the range walk is cheaper than checking every page.
 	if (size <= (uint64_t {1} << 24u) && g_guest_address_space->IsBacked(vaddr, size)) {
 		return size;
 	}
@@ -2483,6 +2485,15 @@ static int MapDirectMemory(void** addr, size_t len, int prot, int flags,
 		} else
 #endif
 		{
+			// As upstream (c9122a1cf): a reserved or PRT span keeps its type, which the mapping replaces.
+			const bool homogeneous = g_virtual_ranges->QuerySpan(in_addr, len, &replaced) &&
+			    std::all_of(replaced.begin(), replaced.end(), [&](const auto& range) {
+				    return range.type == replaced.front().type;
+			    });
+			if (homogeneous && (replaced.front().type == VirtualRangeType::Reserved ||
+			                    replaced.front().type == VirtualRangeType::Prt)) {
+				replaced_type = replaced.front().type;
+			} else {
 				const int result = ReplaceFixedRangeWithReserved(in_addr, len);
 				if (result != OK) {
 					return result;
@@ -2594,6 +2605,7 @@ int MapAutomaticMemory(uint64_t vaddr, size_t size, int type, int prot, bool req
 	}
 	PhysicalMemory::PhysicalRanges ranges;
 	if (!g_physical_memory->ReserveAutomatic(size, &ranges)) {
+		return require_prt ? AMM_ERROR_OUT_OF_PA_PAGES : KERNEL_ERROR_EAGAIN;
 	}
 	const int result = require_prt ? OK : ReplaceFixedRangeWithReserved(vaddr, size);
 	if (result != OK) {
@@ -2767,6 +2779,7 @@ static int ReplaceFixedRangeWithReserved(uint64_t start, uint64_t size, VirtualR
 	for (const auto& range: ranges) {
 		UnmapMemoryOwner(range);
 	}
+	EXIT_IF(!g_virtual_ranges->Add(start, size, 0, 0, 0, type, "anon"));
 	return OK;
 }
 

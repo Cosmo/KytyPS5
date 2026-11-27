@@ -700,12 +700,15 @@ void TestConcurrentBackingReads() {
 	std::printf("[host]    %-48s ok\n", test);
 }
 
+void TestBackingReadDuringWriteAndUnmap() {
 	using namespace Libs::LibKernel::Memory;
+	const char*        test        = "BackingReadDuringWriteAndUnmap";
 	constexpr uint64_t original    = 0x123456789abcdef0ull;
 	constexpr uint64_t replacement = 0xfedcba9876543210ull;
 	for (const auto read: {TryReadBacking, TryReadSparseBacking, CopySparseMemory}) {
 		for (const bool unmap: {false, true}) {
 			const auto base = MapNamedFlexible(test, SceKernelPageSize, SceKernelProtCpuRw,
+			                                   "backing_read_mutation");
 			std::memcpy(reinterpret_cast<void*>(base), &original, sizeof(original));
 			std::counting_semaphore<2> entered {0};
 			std::counting_semaphore<2> resume {0};
@@ -730,6 +733,7 @@ void TestConcurrentBackingReads() {
 				finished.release();
 			});
 			started.acquire();
+			const bool finished_during_read = finished.try_acquire_for(std::chrono::seconds(5));
 			resume.release();
 			reader.join();
 			mutation.join();
@@ -739,9 +743,14 @@ void TestConcurrentBackingReads() {
 			if (!unmap) {
 				CheckOk(test, KernelMunmap(base, SceKernelPageSize), "KernelMunmap");
 			}
+			Check(test, reader_parked && finished_during_read,
+			      "backing write or unmap waited for a fully backed read");
+			Check(test, read_ok && snapshot == (unmap ? 0 : replacement),
+			      "backing read missed the completed mutation");
 			Check(test,
 			      unmap ? unmap_result == OK && !still_backed
 			            : write_ok && still_backed && after == replacement,
+			      "backing mutation failed");
 		}
 	}
 	std::printf("[host]    %-48s ok\n", test);
@@ -772,15 +781,16 @@ void TestTrackerProtectSharesBackingReads() {
 		done.release();
 	});
 	const bool shared   = done.try_acquire_for(std::chrono::seconds(5));
-	const bool excluded = !done.try_acquire_for(std::chrono::milliseconds(100));
+	const bool guest_done = done.try_acquire_for(std::chrono::seconds(5));
 	resume.release();
 	reader.join();
 	protector.join();
 	TestSetBackingReadCallback(nullptr);
 	CheckOk(test, KernelMunmap(base, SceKernelPageSize), "KernelMunmap");
 	Check(test, reader_parked && shared && tracker_ok,
-	Check(test, excluded && guest_result == OK,
 	      "tracker protection waited for a backing read");
+	Check(test, guest_done && guest_result == OK,
+	      "guest mprotect waited for a fully backed read");
 	std::printf("[host]    %-48s ok\n", test);
 }
 
@@ -6266,6 +6276,7 @@ int main(int argc, char** argv) {
 	if (argc == 2 && std::strcmp(argv[1], "--backing-transfers-only") == 0) {
 		RunTest(TestFlexibleZeroingTracksBackingLifetime);
 		RunTest(TestConcurrentBackingReads);
+		RunTest(TestBackingReadDuringWriteAndUnmap);
 		RunTest(TestTrackerProtectSharesBackingReads);
 		RunTest(TestSparseBackingReadPreservesResidency);
 		RunTest(TestCopySparseMemoryMappings);
@@ -6328,6 +6339,7 @@ int main(int argc, char** argv) {
 	RunTest(TestCopySparseMemoryMappings);
 	RunTest(TestSparseReadDuringDirectCommit);
 	RunTest(TestConcurrentBackingReads);
+	RunTest(TestBackingReadDuringWriteAndUnmap);
 	RunTest(TestTrackerProtectSharesBackingReads);
 	RunTest(TestGuestAddressSpaceHasNoFixedFallback);
 	RunTest(TestGuestFreeRangeSearchDoesNotUnderflow);

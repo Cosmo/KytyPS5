@@ -159,6 +159,7 @@ public:
 	}
 
 	~GuestBackingStore() {
+		for (const auto& bucket: m_pages) {
 			delete[] bucket.load(std::memory_order_relaxed);
 		}
 #if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
@@ -248,6 +249,7 @@ public:
 			    std::memcpy(destination + (start - vaddr), m_backing_base + offset, bytes);
 		    },
 		    [&](uint64_t start, uint64_t bytes) {
+			    std::memset(destination + (start - vaddr), 0, bytes);
 		    });
 	}
 
@@ -329,6 +331,7 @@ public:
 		{
 			std::lock_guard lock(m_mutex);
 			old = m_maps.extract(std::prev(m_maps.upper_bound(vaddr))).mapped();
+			ClearPages(vaddr, size);
 		}
 		const uint64_t left_size  = vaddr - old.vaddr;
 		const uint64_t right_addr = vaddr + size;
@@ -747,6 +750,11 @@ public:
 		return true;
 	}
 
+	[[nodiscard]] bool IsBacked(uint64_t vaddr, uint64_t size) const {
+		return m_backing != nullptr && m_backing->IsBacked(vaddr, size);
+	}
+
+	bool TryReadBacking(uint64_t vaddr, void* data, uint64_t size) {
 		if (m_lazy_enabled) {
 			return LazyCopyOut(vaddr, data, size, false);
 		}
@@ -755,6 +763,12 @@ public:
 
 	template <bool copy_private>
 	bool CopySparseMemory(uint64_t vaddr, void* data, uint64_t size) {
+		if (m_backing != nullptr && m_backing->TryReadBacking(vaddr, data, size)) {
+			return true;
+		}
+		if (data == nullptr || !Owns(vaddr, size)) {
+			return false;
+		}
 		if (m_lazy_enabled) {
 			// Lazy memory has no backing section: its regions are read with LazyCopyOut (gaps as zeros), private mappings from the guest address.
 			std::vector<std::pair<uint64_t, uint64_t>> privates;
