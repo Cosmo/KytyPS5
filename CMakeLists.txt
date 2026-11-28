@@ -379,6 +379,7 @@ file(GLOB gpu_tiler_shader_includes CONFIGURE_DEPENDS "${gpu_tiler_shader_dir}/g
 # The D3D12 build de-tiles elements smaller than a dword by gathering whole dwords (gpu_tiler_common.inc).
 set(gpu_tiler_defines "")
 if(KYTY_GPU_BACKEND STREQUAL "D3D12")
+	set(gpu_tiler_defines "-DGATHER_DWORDS=1" "-DPREDICATE_QWORDS=1")
 endif()
 foreach(shader_name IN LISTS gpu_tiler_shader_names)
 	set(shader_source "${gpu_tiler_shader_dir}/gpu_tiler_${shader_name}.comp")
@@ -444,6 +445,12 @@ add_gpu_blit_shader(gpu_bvh_walk gpu_bvh_mirror.comp -DWALK=1)
 	# The tessellation emulation's tessellator (ShaderRecompiler::IR::TessEmulation).
 	add_gpu_blit_shader(gpu_tess_tessellate gpu_tess_tessellate.comp)
 	add_gpu_blit_shader(gpu_tess_scan gpu_tess_scan.comp)
+if(KYTY_GPU_BACKEND STREQUAL "D3D12")
+	# Color clears selected on the GPU, drawn where predication does not work (D3D12 BlitHelper::ClearSelected).
+	add_gpu_blit_shader(gpu_clear_selected_float gpu_clear_selected.frag)
+	add_gpu_blit_shader(gpu_clear_selected_uint gpu_clear_selected.frag -DCLEAR_UINT=1)
+	add_gpu_blit_shader(gpu_clear_selected_sint gpu_clear_selected.frag -DCLEAR_SINT=1)
+endif()
 # At SPIR-V 1.6 glslang declares a task shader's workgroup size with LocalSizeId, which needs maintenance4.
 add_gpu_blit_shader(gpu_mesh_indirect gpu_mesh_indirect.task --target-env spirv1.5)
 list(APPEND kyty_emulator_src ${gpu_blit_shader_headers})

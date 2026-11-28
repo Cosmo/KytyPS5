@@ -244,7 +244,12 @@ std::wstring Duration(uint64_t ms) {
 // size, which the Xbox doubles for the TV.
 constexpr std::array<double, 3> OverlaySizes {0.6, 0.8, 1.0};
 
+	// color metadata (DCC/CMASK) the CPU waited to read back, and the checks of it the GPU made instead (upstream's rows);
+	STAT_COLOR_READBACKS,
+	STAT_COLOR_CHECKS,
 	STAT_SWAP_POOL, // the compressed pool in RAM and the share of reads it served
+	       {L"CPU waiting on GPU", STAT_GPU_WAIT}, {L"DCC/CMASK readbacks", STAT_COLOR_READBACKS},
+	       {L"DCC/CMASK GPU checks", STAT_COLOR_CHECKS}, {L"GPU time", STAT_GPU_TIME}, {L"Skipped draws", STAT_SKIPPED},
 	     {L"Swap file", {{L"Size", STAT_SWAP_SIZE}, {L"Pool", STAT_SWAP_POOL}, {L"Out / in", STAT_SWAP_TRAFFIC}, {L"Waits", STAT_SWAP_WAIT}}},
 	return stat == STAT_SWAP_SIZE || stat == STAT_SWAP_POOL || stat == STAT_SWAP_TRAFFIC || stat == STAT_SWAP_WAIT;
 // The compressed swap pool: its size (as `size`) and the share of reads it served so far; - without one.
@@ -362,6 +367,9 @@ void GameOverlay::State::Update() {
 }
 
 	Set(STAT_SWAP_POOL, SwapPoolText(totals, Bytes(totals.pool_bytes)));
+	Set(STAT_COLOR_READBACKS, Formatted(L"%.0f ms/s  (%.0f/s)", rate(Counter::ColorMetadataReadbackNs) / 1e6,
+	                                    rate(Counter::ColorMetadataReadbacks)));
+	Set(STAT_COLOR_CHECKS, Formatted(L"%.0f/s", rate(Counter::ColorMetadataChecks)));
 GameOverlay::GameOverlay(xaml::Controls::Grid const& page, uint32_t index,
                          winrt::hstring const& game_name)
     : m_state(std::make_shared<State>()) {
