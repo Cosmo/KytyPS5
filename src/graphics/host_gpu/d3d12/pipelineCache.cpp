@@ -580,6 +580,7 @@ PipelineCache::PipelineCache(GraphicContext& graphics, IR::ImageHeapSource* imag
 		    FAILED(graphics.device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &options, sizeof(options))) ||
 		    options.WaveLaneCountMax > 32 || Config::XboxGpuLimitsEnabled();
 	}
+	features.native_float_min_max_compute_only = true; // (NativeFloatMinMax checks with a compute program)
 	features.lane_shuffle_loop   = !m_compiler.SupportsDivergentLaneIndex(); // (below shader model 6.7 a lane shuffle needs the same lane number in every lane)
 	features.indirect_mesh_parameters_in_push_data = true; // (no task shaders: RenderExecutor::ExecutePreparedDraw)
 	features.wave_ops_without_helper_lanes = !m_compiler.SupportsHelperLanesInWaveOps();
