@@ -41,7 +41,15 @@ inline constexpr uint32_t NoDepthTransform = ~0u;
 // shaders produce, for hosts that draw rect lists with geometry shaders.
 std::vector<uint32_t> BuildRectListGeometryShader(std::span<const RectListParameter> parameters,
                                                   uint32_t param_export_mask, uint32_t depth_runtime_set = NoDepthTransform);
+// A geometry shader that passes each triangle on with its last vertex first, for hosts that take flat values from the first vertex
+// (D3D12) when the guest takes them from the last: it forwards the position and the parameters, as the rect-list one does. `strip`:
+// the triangles are a strip's.
+std::vector<uint32_t> BuildLastVertexFirstGeometryShader(std::span<const RectListParameter> parameters, uint32_t param_export_mask,
                                                          bool strip, uint32_t depth_runtime_set = NoDepthTransform);
+// A geometry shader drawing each point as a square of the point size the vertex stage exports as its parameter at
+// ShaderRecompiler::PointSizeParameterLocation, for hosts without point sizes (D3D12). It reads the viewport's size from
+// spirv_to_dxil's runtime data, binding 0 of descriptor set runtime_data_set.
+std::vector<uint32_t> BuildPointSquareGeometryShader(std::span<const RectListParameter> parameters, uint32_t param_export_mask,
                                                      uint32_t runtime_data_set, bool depth_transform = false);
 // A geometry shader that passes each triangle on as it is (its vertices in order, so the first vertex stays the provoking one), for
 // the depth transform alone.

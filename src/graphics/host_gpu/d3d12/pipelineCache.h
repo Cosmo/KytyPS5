@@ -225,6 +225,7 @@ private:
 		bool              overridden = false; // a stage was replaced by a file of the shader_override folder
 		bool              watched    = false; // the GPU watchdog counts its finished draws
 	};
+	// The geometry shader a pipeline adds (rectListShader.h): none, rect lists' quads, triangles' or strips' last vertex first
 	// (the guest's last provoking vertex), points as squares (the guest's point sizes), or triangles as they are (for the depth
 	// range alone).
 	enum class GeometryStage : uint8_t { None, RectList, LastVertexFirst, LastVertexFirstStrip, PointSquares, PassThrough };
