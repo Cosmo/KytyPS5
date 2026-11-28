@@ -135,7 +135,8 @@ void OnFrameEnd() {
 		return;
 	}
 	if (++g_flips == 1) {
-		// a frame begins here: what came before is the end of the previous one
+		// a frame begins here: what came before is the end of the previous one (and the wait for its end counts from here)
+		g_requested_at = std::chrono::steady_clock::now();
 		g_log.clear();
 		g_written_images.clear();
 		g_entries = g_draws = g_skipped = g_dispatches = 0;
