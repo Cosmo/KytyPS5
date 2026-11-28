@@ -8,3 +8,6 @@
 	// then uses the native instruction where every lane runs, and a helper lane that the ballot leaves out keeps its own value: in a
 	// waterfall loop it would otherwise wait forever (a GPU hang on the Xbox).
 	bool wave_ops_without_helper_lanes = false;
+	// The host's waves have more than 32 lanes also for programs of 32 (D3D12 on the Series X runs them in 64-lane waves): the
+	// active lanes of such a program can all be in the ballot's second word, so the first active lane is searched in both.
+	bool wave32_in_wider_waves = false;
