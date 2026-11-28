@@ -14,6 +14,7 @@
 #include "log.h"
 #include "graphics/host_gpu/d3d12/presentationStubs.h"
 #include "common/pipelinePrewarm.h"
+#include "graphics/host_gpu/frameDump.h"
 #include "graphics/presentation/splashAnimation.h"
 #include "overlay.h"
 #include "settingsPage.h"
@@ -50,6 +51,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <functional>
@@ -839,6 +841,26 @@ void SetUpGameMenu(xaml::Controls::Grid const& page, GameEntry const& game, winr
 			return;
 		}
 		if (is(dump)) {
+			// The renderer takes the request at the next flip and writes the render targets as PNG files: the line under the menu follows it.
+			Libs::Graphics::FrameDump::Request();
+			auto text = status.try_as<xaml::Controls::TextBlock>();
+			if (text == nullptr) {
+				return;
+			}
+			text.Text(winrt::to_hstring(Libs::Graphics::FrameDump::GetStatus()));
+			status.Visibility(xaml::Visibility::Visible);
+			xaml::DispatcherTimer timer;
+			timer.Interval(std::chrono::milliseconds(500));
+			timer.Tick([timer, text](auto const&, auto const&) {
+				const auto line = Libs::Graphics::FrameDump::GetStatus();
+				text.Text(winrt::to_hstring(line));
+				if (line.rfind("Frame dump", 0) == 0) {
+					timer.Stop();
+				}
+			});
+			timer.Start();
+			return;
+		}
 		if (!is(quit)) {
 			return;
 		}

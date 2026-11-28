@@ -9,8 +9,10 @@
 #include "gameSource.h"
 #include "input.h"
 #include "graphics/host_gpu/d3d12/selfTest.h"
+#include "graphics/host_gpu/frameDump.h"
 #include "kernel/memory.h"
 #include "log.h"
+#include "padHost.h"
 #include "settings.h"
 
 #include <windows.h>
@@ -30,7 +32,9 @@
 #include <cmath>
 #include <cstdio>
 #include <atomic>
+#include <chrono>
 #include <future>
+#include <thread>
 
 #include <io.h>
 
@@ -279,6 +283,7 @@ void EmulatorHost::Start(winrt::Windows::UI::Xaml::Controls::SwapChainPanel cons
 		config.gpu_hang_exit_seconds       = settings.gpu_hang_exit_seconds;
 		config.frame_dump_folder           = frame_dumps;
 		config.pipeline_cache_folder       = shader_cache;
+		config.frame_dump_snapshots        = settings.frame_dump_snapshots != 0;
 		config.mesh_compute_forced         = settings.mesh_compute;
 		config.guest_ram_budget_mb         = settings.guest_ram_budget_mb;
 		config.guest_ram_pager_mode        = settings.guest_ram_pager_mode;
@@ -293,11 +298,19 @@ void EmulatorHost::Start(winrt::Windows::UI::Xaml::Controls::SwapChainPanel cons
 		config.video_decode_threads        = settings.video_decode_threads;
 		config.video_hardware_decode       = settings.video_hardware_decode;
 		config.short_videos                = settings.short_videos;
+		config.gpu_memory_log              = settings.gpu_memory_log;
 		config.gpu_crash_diagnostics       = settings.gpu_crash_diagnostics;
 		config.app_memory_usage            = [] { return static_cast<uint64_t>(winrt::Windows::System::MemoryManager::AppMemoryUsage()); };
 		config.app_memory_limit_bytes      = settings.app_memory_limit_mb != 0 ? static_cast<uint64_t>(settings.app_memory_limit_mb) << 20u
 		                                                                       : static_cast<uint64_t>(winrt::Windows::System::MemoryManager::AppMemoryUsageLimit());
 		StartMemoryWatch();
+		Pad::StartAutoPress(settings.auto_press_ms, settings.auto_press_hold_ms, settings.auto_press_sequence);
+		if (settings.frame_dump_after_s != 0) {
+			std::thread([seconds = settings.frame_dump_after_s] {
+				std::this_thread::sleep_for(std::chrono::seconds(seconds));
+				Libs::Graphics::FrameDump::Request();
+			}).detach();
+		}
 		Emulator::Run(options);
 
 		Log("emulator stopped\n");

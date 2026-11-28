@@ -143,8 +143,12 @@ struct ConfigOptions {
 	// (and <size>.vs.dxil the vertex stage) of the pipelines whose pixel program's SPIR-V is <size> bytes. Signed or not; the emulator validates and signs
 	// them. Empty: off. For trying hand-edited or differently built DXIL of one shader without rebuilding the emulator.
 	std::filesystem::path shader_override_folder;
+	// Debugging: where the game menu's frame dump puts its files (a folder for each dump is made in it).
+	std::filesystem::path frame_dump_folder;
 	// Where the pipeline caches are kept (<folder>/<title ID><suffix>); empty: _PipelineCache in the working directory.
 	std::filesystem::path pipeline_cache_folder;
+	// Debugging: the frame dump's draw log also gets the average color of every large floating-point render target after each draw that writes it (a readback each, slow).
+	bool frame_dump_snapshots = false;
 	// Debugging (D3D12 build): a thread watches the GPU and ends the emulator, with the report of a GPU hang, as soon as the device is removed or the
 	// oldest GPU work has not finished for this many seconds (0: off). It also logs how many draws of the pipelines with overridden shaders finished.
 	uint32_t gpu_hang_exit_seconds = 0;
@@ -189,6 +193,9 @@ struct ConfigOptions {
 	// Testing: a video the system video player plays ends after its first second, as if its file ended there (videos that loop, and sound
 	// without a picture, play in full). Off.
 	bool short_videos = false;
+	// Debugging: where the GPU memory is (images and buffers by kind and size) in the log every 10 seconds. It walks every image and buffer under the
+	// texture cache's lock, so it is off unless a setting turns it on.
+	bool gpu_memory_log = false;
 	// Debugging: DRED and the GPU trace (a marker before and after every draw and dispatch), so that a GPU hang or a device removal names the draw
 	// it happened in. They cost time on every draw, so they are off unless a setting turns them on (gpu_hang_exit_seconds also needs the trace).
 	bool gpu_crash_diagnostics = false;
@@ -288,7 +295,9 @@ uint32_t XboxLimitsDxilParts();
 bool SharedFormatAliases();
 uint32_t DumpPipeline();
 std::filesystem::path ShaderOverrideFolder();
+std::filesystem::path FrameDumpFolder();
 std::filesystem::path PipelineCacheFolder();
+bool                  FrameDumpSnapshots();
 uint32_t              GpuHangExitSeconds();
 bool MeshComputeForced();
 uint32_t GuestRamBudgetMb();
@@ -310,6 +319,7 @@ void SetTextureMipSkip(uint32_t skip, uint32_t min_size, bool uncompressed);
 void SetTextureFiltering(uint32_t lod_bias, bool anisotropic);
 bool GpuMemorySavings();
 uint32_t SwapPoolMb();
+bool GpuMemoryLog();
 bool GpuCrashDiagnostics();
 bool VideoDecodeThreads();
 bool VideoHardwareDecode();

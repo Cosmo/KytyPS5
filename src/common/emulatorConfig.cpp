@@ -343,11 +343,19 @@ std::filesystem::path ShaderOverrideFolder() {
 	return g_config != nullptr ? g_config->shader_override_folder : std::filesystem::path();
 }
 
+std::filesystem::path FrameDumpFolder() {
+	return g_config != nullptr ? g_config->frame_dump_folder : std::filesystem::path();
+}
+
 std::filesystem::path PipelineCacheFolder() {
 	if (g_config != nullptr && !g_config->pipeline_cache_folder.empty()) {
 		return g_config->pipeline_cache_folder;
 	}
 	return "_PipelineCache";
+}
+
+bool FrameDumpSnapshots() {
+	return g_config != nullptr && g_config->frame_dump_snapshots;
 }
 
 uint32_t GpuHangExitSeconds() {
@@ -423,6 +431,10 @@ bool GpuMemorySavings() {
 
 uint32_t SwapPoolMb() {
 	return g_config != nullptr ? g_config->swap_pool_mb : 0;
+}
+
+bool GpuMemoryLog() {
+	return g_config != nullptr && g_config->gpu_memory_log;
 }
 
 bool GpuCrashDiagnostics() {

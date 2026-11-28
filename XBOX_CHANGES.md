@@ -183,3 +183,9 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | UWP app: swap file and write faults in the overlay | Full's frame graph can show the swap file's traffic and waits, and Full counts write faults | none | No test recorded |
 | UWP app: version and commit in the overlay | Full and Detailed show the app's version and commit on their last line | none | Series X: looked at by the user |
 | UWP app: hitches panel | A panel with upstream's hitches of the last 10 s and where a frame's time goes; the frame graph marks hitches and holds long frames | none | Series X: shows in a game |
+
+## Tools
+
+| Change | What | Upstream files touched | Checked |
+| --- | --- | --- | --- |
+| Debug tools | Game menu › Save frame dump (a frame's targets and a draw log), the GPU memory report (Developer, off), auto press with holds and sequences for unattended runs, crash reports with the last library calls, and a log line for draws the Xbox handles another way; none of it costs time while off | 22 files in 11 folders | PC and Series X: frame dumps and crash reports work |

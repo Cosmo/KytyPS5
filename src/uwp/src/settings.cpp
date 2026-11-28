@@ -126,13 +126,19 @@ AppSettings LoadSettings() {
 	read("texture_mip_skip_uncompressed", settings.texture_mip_skip_uncompressed);
 	read("texture_lod_bias", settings.texture_lod_bias);
 	read("anisotropic_filtering", settings.anisotropic_filtering);
+	read("frame_dump_after_s", settings.frame_dump_after_s);
+	read("frame_dump_snapshots", settings.frame_dump_snapshots);
 	read("gpu_memory_savings", settings.gpu_memory_savings);
 	read("swap_pool_mb", settings.swap_pool_mb);
 	read("video_decode_threads", settings.video_decode_threads);
 	read("video_hardware_decode", settings.video_hardware_decode);
 	read("short_videos", settings.short_videos);
+	read("gpu_memory_log", settings.gpu_memory_log);
 	read("gpu_crash_diagnostics", settings.gpu_crash_diagnostics);
 	read("app_memory_limit_mb", settings.app_memory_limit_mb);
+	read("auto_press_ms", settings.auto_press_ms);
+	read("auto_press_hold_ms", settings.auto_press_hold_ms);
+	read("auto_press_sequence", settings.auto_press_sequence);
 	read("impulse_triggers", settings.impulse_triggers);
 	read("haptic_rumble", settings.haptic_rumble);
 	read("motion_stick_up_forward", settings.motion_stick_up_forward);
@@ -227,6 +233,7 @@ void SaveSettings(const AppSettings& settings) {
 	json["video_decode_threads"]       = settings.video_decode_threads;
 	json["video_hardware_decode"]      = settings.video_hardware_decode;
 	json["short_videos"]               = settings.short_videos;
+	json["gpu_memory_log"]             = settings.gpu_memory_log;
 	json["gpu_crash_diagnostics"]      = settings.gpu_crash_diagnostics;
 	json["impulse_triggers"]           = settings.impulse_triggers;
 	json["haptic_rumble"]              = settings.haptic_rumble;

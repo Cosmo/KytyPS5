@@ -164,6 +164,11 @@ struct AppSettings {
 	std::string output_resolution = "Match TV";
 	// Number of draws between host GPU submissions. Zero uses normal batching.
 	uint32_t flush_draws = 0;
+	// Debugging, only in the file: ask for a frame dump this many seconds after the game started (0: never; the game menu has Save frame dump).
+	uint32_t frame_dump_after_s = 0;
+	// Debugging, only in the file: 1 adds the average color of the large floating-point render targets after each draw to the frame dump's draw log (slow).
+	uint32_t frame_dump_snapshots = 0;
+	// The settings page, for testing: the GPU memory savings (Config::GpuMemorySavings) and the video decoder's threads (Config::VideoDecodeThreads). On.
 	bool gpu_memory_savings   = true;
 	// The size of the compressed pool in front of the swap file, in MB; 0: none (Config::SwapPoolMb).
 	uint32_t swap_pool_mb     = 0;
@@ -174,10 +179,18 @@ struct AppSettings {
 	bool short_videos = false;
 	// The settings page, Developer: the detailed memory report in the log every 10 seconds (GPU memory by kind, the pager's counters, the game's memory
 	// ranges; Config::GpuMemoryLog). Off: short lines only.
+	bool gpu_memory_log = false;
 	// The settings page, Developer: DRED and the GPU trace, so a GPU hang or crash names the draw (Config::GpuCrashDiagnostics). Off.
 	bool gpu_crash_diagnostics = false;
 	// Debugging the pager, only in the file: the limit of the app's memory in MB for the pager instead of the OS's (a PC has none to speak of). 0: the OS's.
 	uint32_t app_memory_limit_mb = 0;
+	// Testing, only in the file: press Cross (A on an Xbox controller) every this many milliseconds, so that nobody has to click through the menus
+	// (Pad::StartAutoPress). 0: off.
+	uint32_t auto_press_ms = 0;
+	// Testing, only in the file: with auto_press_ms, every second press is held this many milliseconds. 0: all are short.
+	uint32_t auto_press_hold_ms = 0;
+	// Testing, only in the file: with auto_press_ms, the buttons pressed in turn, e.g. "cross,circle,triangle,cross,cross:2500" (":<ms>" holds one).
+	std::string auto_press_sequence;
 };
 [[nodiscard]] AppSettings LoadSettings();
 void                      SaveSettings(const AppSettings& settings);

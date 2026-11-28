@@ -42,6 +42,7 @@ struct CachedImageView {
 };
 
 struct ImageUsage {
+	bool storage       = false; // bound for storage (the GPU memory report)
 	bool render_target = false;
 	bool video_out     = false;
 };
@@ -110,6 +111,8 @@ public:
 	// A read-only view lets the image be sampled while it is the depth target.
 	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE DepthStencilView(ImageViewHandle view,
 	                                                           bool            read_only = false);
+	// Frame dump (debugging): the first mip of the first layer of a 2D color image as tight rows of `row_bytes` bytes (the GPU is flushed and waited for). False when it cannot be read.
+	[[nodiscard]] bool ReadbackColor(std::vector<uint8_t>& data, uint32_t& width, uint32_t& height, uint32_t& row_bytes);
 	// The depth values of `depth` (D32, at `depth_range`'s first level and layer) into this R32 float image (at `range`'s first level
 	// and layer), within `rect`: the copy of a draw with copy_depth_to_color.
 	void CopyDepthToColor(CommandBuffer& command, Image& depth, const ImageSubresourceRange& depth_range,
@@ -179,6 +182,10 @@ public:
 		return backing.image == nullptr ? 0 : Common::AlignUp(info.data.size, 1024);
 	}
 	[[nodiscard]] uint64_t HashGuestEdges() const;
+#if defined(KYTY_GPU_BACKEND_D3D12)
+	// The GPU memory of the image's D3D12 allocations.
+	[[nodiscard]] uint64_t GpuBytes() const;
+#endif
 	[[nodiscard]] vk::ImageLayout ReadLayout() const noexcept {
 		return info.IsDepth() ? vk::ImageLayout::eDepthStencilReadOnlyOptimal
 		                      : vk::ImageLayout::eShaderReadOnlyOptimal;

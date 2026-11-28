@@ -1411,7 +1411,9 @@ const PipelineCache::Shader& PipelineCache::GetComputeProgram(const HW::ComputeS
 	const auto program = m_programs.GetComputeProgram(regs, input_info);
 	if (!program) input_info.stage.module = nullptr;
 	if (program && input_info.stage.module->info.info.compute_derivatives && ShaderRecompiler::GetHostShaderFeatures().compute_lod_from_quads) {
+		static std::atomic_bool warned = false;
 		WarnOnce(warned, "a compute shader queries texture levels: its quads' coordinates stand in for the derivatives (shader model 6.6 has them)");
+	}
 	const auto* shader = Translate(program, ShaderType::Compute);
 	// No program: the dispatch is skipped (ray tracing isn't implemented).
 	static const Shader skipped;
@@ -1613,6 +1615,13 @@ PipelineCache::Pipeline& PipelineCache::GetComputePipeline(const ShaderComputeIn
 	auto pipeline = std::make_unique<Pipeline>();
 	NameNewPipeline(*pipeline, fmt::format("cs {:x}", shader.id));
 	pipeline->trace.dxil = {&shader.dxil};
+	// debugging (dump_pipeline in kyty-uwp.json): this pipeline's DXIL when its number is asked for, or every compute pipeline's for 99999 (named by the pipeline's number and the guest shader's hash)
+	if (const uint32_t dump_what = Config::DumpPipeline(); dump_what == 99999 || (dump_what != 0 && dump_what == m_pipeline_count)) {
+		const std::span<const uint8_t> dxil[] {shader.dxil.bytecode};
+		Log::WriteToConsoleAndLog(fmt::format("compute pipeline {} (guest shader 0x{:016x}) saved to {}\n", m_pipeline_count, input_info.stage.module->info.shader_hash,
+		                                      D3D12::SaveShaderDump(fmt::format("cs_{}_{:016x}", m_pipeline_count, input_info.stage.module->info.shader_hash), dxil, {})));
+	}
+	pipeline->layout.Add(input_info.stage.module->info, shader.dxil.requires_runtime_data);
 	pipeline->root_signature = GetRootSignature(pipeline->layout);
 	if (!shader.dxil.IsValid() || pipeline->root_signature == nullptr) {
 		found->second = std::move(pipeline);
@@ -1841,6 +1850,7 @@ PipelineCache::CreateGraphicsPipeline(const GraphicsKey& key, const ShaderVertex
 	     }));
 	// The guest's point sizes: D3D12 draws points 1 pixel wide, so a geometry shader draws each point as a square of its size, which
 	// the vertex stage also exports as a parameter (HostShaderFeatures::point_size_parameter; not where it exports one there itself).
+	if (params.topology == vk::PrimitiveTopology::ePointList &&
 	    std::ranges::any_of(vertex_outputs, [](const auto& output) { return output.kind == IR::StageOutputKind::PointSize; })) {
 		const bool size_exported = std::ranges::none_of(vertex_outputs, [](const auto& output) {
 			return output.kind == IR::StageOutputKind::Parameter && output.index == ShaderRecompiler::PointSizeParameterLocation;
@@ -1853,6 +1863,7 @@ PipelineCache::CreateGraphicsPipeline(const GraphicsKey& key, const ShaderVertex
 			static std::atomic_bool warned = false;
 			WarnOnce(warned, "point sizes are unsupported for this draw's stages; points are drawn 1 pixel wide");
 		}
+	}
 	// The guest's last provoking vertex: D3D12 takes flat values from a primitive's first vertex, so a geometry shader passes each
 	// triangle on with its last vertex first. Lines, fans and rect lists keep the first vertex.
 	if (params.provoking_vtx_last && ps_input_info != nullptr && params.topology != vk::PrimitiveTopology::ePointList &&
