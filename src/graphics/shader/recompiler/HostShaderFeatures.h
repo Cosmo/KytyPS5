@@ -51,6 +51,10 @@ struct HostShaderFeatures {
 	// The host's waves have more than 32 lanes also for programs of 32 (D3D12 on the Series X runs them in 64-lane waves): the
 	// active lanes of such a program can all be in the ballot's second word, so the first active lane is searched in both.
 	bool wave32_in_wider_waves = false;
+	// Compute shaders have no derivatives (D3D12 below shader model 6.6): a compute program's LOD query (image_get_lod) takes the
+	// coordinates' derivatives from its quad (lanes 4n to 4n + 3, as the guest GPU's compute quads are) and works out the level
+	// itself, instead of the host's derivative groups.
+	bool compute_lod_from_quads = false;
 };
 
 void                                    SetHostShaderFeatures(const HostShaderFeatures& features);

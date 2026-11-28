@@ -513,6 +513,7 @@ std::size_t PipelineCache::GraphicsKeyHash::operator()(const GraphicsKey& key) c
 	features.sample_compare_without_bias_grad = !m_compiler.SupportsCompareBiasGrad();
 	features.integer_sample_as_fetch          = true; // (DXIL samples float, unorm and snorm resources only)
 	features.storage_images_as_arrays         = true; // (a 1D or 2D storage view starts at the first layer: Image::UnorderedAccessView)
+	features.compute_lod_from_quads           = !m_compiler.SupportsComputeDerivatives(); // (derivatives in compute shaders: shader model 6.6)
 	ShaderRecompiler::SetHostShaderFeatures(features);
 #if defined(KYTY_PLATFORM_UWP)
 	// Constant-alpha blend factors fail at pipeline creation on the Xbox (E_INVALIDARG, guard G4): the constant color factors stand in.
@@ -838,6 +839,8 @@ void PipelineCache::GetGraphicsPrograms(const CommandBuffer& command, DrawRender
 const PipelineCache::Shader& PipelineCache::GetComputeProgram(const HW::ComputeShaderInfo& regs, ShaderComputeInputInfo& input_info) {
 	const auto program = m_programs.GetComputeProgram(regs, input_info);
 	if (!program) input_info.stage.module = nullptr;
+	if (program && input_info.stage.module->info.info.compute_derivatives && ShaderRecompiler::GetHostShaderFeatures().compute_lod_from_quads) {
+		WarnOnce(warned, "a compute shader queries texture levels: its quads' coordinates stand in for the derivatives (shader model 6.6 has them)");
 	const auto* shader = Translate(program, ShaderType::Compute);
 	// No program: the dispatch is skipped (ray tracing isn't implemented).
 	static const Shader skipped;
