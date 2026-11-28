@@ -4,6 +4,10 @@
 #include "common/debugCounters.h"
 #include "common/logging/log.h"
 #include "common/profiler.h"
+#include "gpu_tiler_shaders/gpu_tiler_draw_records_spv.h"
+#include "gpu_tiler_shaders/gpu_tiler_fan_records_spv.h"
+#include "gpu_tiler_shaders/gpu_tiler_mesh_emulation_records_spv.h"
+#include "gpu_tiler_shaders/gpu_tiler_mesh_records_spv.h"
 #include "gpu_blit_shaders/gpu_tess_scan_spv.h"
 #include "gpu_blit_shaders/gpu_tess_tessellate_spv.h"
 #include "graphics/guest_gpu/gpu_defs.h"
@@ -343,6 +347,37 @@ void SetDynamicState(const CommandBuffer& buffer, ID3D12GraphicsCommandList* lis
 	}
 }
 
+// What one draw of a mesh program run as a compute shader may use of the device's memory; a bigger draw takes more chunks.
+constexpr uint64_t MeshRecordBytes = uint64_t {32} << 20u;
+constexpr uint64_t MeshIndexBytes  = uint64_t {8} << 20u;
+constexpr uint32_t MaxDispatch     = D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
+// The chunks one indirect draw of it may take on the GPU (RenderExecutor::EmulatedMeshIndirectChunks); a bigger one goes to the CPU.
+constexpr uint32_t MaxMeshIndirectChunks = 1024;
+
+// The scratch a mesh program run as a compute shader takes per group, and the groups (times instances) one chunk holds; nullopt
+// when a group does not fit.
+struct MeshScratch {
+	uint32_t primitive_slots = 0;
+	uint32_t primitive_size  = 0; // points, lines or triangles: 1, 2 or 3 indices, as the program outputs them
+	uint64_t group_records   = 0;
+	uint64_t group_indices   = 0;
+	uint64_t budget          = 0;
+};
+std::optional<MeshScratch> MeshScratchFor(const ShaderVertexInputInfo& vs_input_info) {
+	const auto& mesh   = vs_input_info.mesh;
+	const auto  layout = IR::MeshEmulation::LayoutFor(vs_input_info.stage.module->info.info.outputs);
+	MeshScratch scratch;
+	scratch.primitive_slots = mesh.EmulatedPrimitiveSlots();
+	scratch.primitive_size  = mesh.output_primitive_size;
+	scratch.group_records   = uint64_t {mesh.EmulatedVertexSlots()} * layout.StrideDwords() * sizeof(uint32_t);
+	scratch.group_indices   = uint64_t {scratch.primitive_slots} * scratch.primitive_size * sizeof(uint32_t);
+	if (scratch.group_records == 0 || scratch.group_indices == 0 || scratch.group_records > MeshRecordBytes ||
+	    scratch.group_indices > MeshIndexBytes) {
+		return std::nullopt;
+	}
+	scratch.budget = std::min(MeshRecordBytes / scratch.group_records, MeshIndexBytes / scratch.group_indices);
+	return scratch;
+}
 } // namespace
 
 bool WritesMemory(const ShaderStageRuntime& runtime) {
@@ -462,13 +497,19 @@ void RenderExecutor::RecordEmulatedMeshDraw(CommandBuffer&                 buffe
                                             const PipelineCache::Pipeline& graphics,
                                             std::span<const uint32_t> draw_data, uint32_t groups,
                                             uint32_t instances) {
+	const auto scratch = MeshScratchFor(vs_input_info);
+	if (!scratch) {
 		static std::atomic_bool warned = false;
 		WarnOnce(warned, "a mesh group is too big for the compute emulation; its draws are skipped");
 		return;
 	}
 	EXIT_IF(draw_data.size() != IR::PushData::MeshDrawDwordCount);
+	const auto primitive_slots = scratch->primitive_slots;
+	const auto primitive_size  = scratch->primitive_size;
 	// The primitive IDs: one dword per primitive slot, no more slots than indices. A program without them has the records bound
 	// there (its shaders do not read that register).
+	const bool primitive_ids = vs_input_info.mesh.output_primitive_id;
+	PrepareMeshScratchBuffers(primitive_ids);
 	auto*      list    = buffer.Handle();
 	auto&      trace   = D3D12::GetGpuTrace();
 	const auto records = m_mesh_records->GpuAddress();
@@ -476,6 +517,7 @@ void RenderExecutor::RecordEmulatedMeshDraw(CommandBuffer&                 buffe
 	const auto ids     = primitive_ids ? m_mesh_primitive_ids->GpuAddress() : records;
 
 	// The chunk: `chunk_groups` groups of each of `chunk_instances` instances, as many as fit.
+	const uint64_t budget = scratch->budget;
 	const uint32_t chunk_instances_max =
 	    static_cast<uint32_t>(std::min<uint64_t>({instances, budget, MaxDispatch}));
 	const uint32_t chunk_groups_max = static_cast<uint32_t>(
@@ -541,6 +583,223 @@ void RenderExecutor::RecordEmulatedMeshDraw(CommandBuffer&                 buffe
 	}
 	Common::DebugCounters::Add(Common::DebugCounters::Counter::Draws);
 	Common::DebugCounters::Add(Common::DebugCounters::Counter::DrawInstances, instances);
+}
+void RenderExecutor::PrepareMeshScratchBuffers(bool primitive_ids) {
+	if (m_mesh_records == nullptr) {
+		m_mesh_records = std::make_unique<Buffer>(m_context.GetGraphics(), m_context.GetCommandScheduler(),
+		                                          MemoryUsage::DeviceLocal, 0, MeshRecordBytes);
+		m_mesh_indices = std::make_unique<Buffer>(m_context.GetGraphics(), m_context.GetCommandScheduler(),
+		                                          MemoryUsage::DeviceLocal, 0, MeshIndexBytes);
+	}
+	if (primitive_ids && m_mesh_primitive_ids == nullptr) {
+		m_mesh_primitive_ids = std::make_unique<Buffer>(m_context.GetGraphics(), m_context.GetCommandScheduler(),
+		                                                MemoryUsage::DeviceLocal, 0, MeshIndexBytes);
+	}
+}
+
+uint32_t RenderExecutor::EmulatedMeshIndirectChunks(const ShaderVertexInputInfo& vs, uint32_t records, uint32_t index_limit) {
+	const auto& mesh    = vs.mesh;
+	const auto  scratch = MeshScratchFor(vs);
+	if (index_limit == 0 || !scratch || mesh.primitives_per_group == 0) {
+		return 0;
+	}
+	const uint64_t primitives = mesh.InputPrimitiveCount(index_limit);
+	const uint64_t groups     = primitives == 0 ? 0 : (primitives - 1u) / mesh.primitives_per_group + 1u;
+	const uint64_t per_chunk  = std::min<uint64_t>(scratch->budget, MaxDispatch);
+	const uint64_t chunks     = std::max<uint64_t>(1, (groups + per_chunk - 1u) / per_chunk);
+	return uint64_t {records} * chunks > MaxMeshIndirectChunks ? 0u : static_cast<uint32_t>(chunks);
+}
+
+// The commands of the mesh_emulation_records kernel (gpu_tiler_mesh_emulation_records.comp): per chunk a dispatch command, then
+// per chunk a draw command.
+constexpr uint32_t MeshDispatchWords = IR::MeshEmulation::DrawDwordCount + 6u;
+constexpr uint32_t MeshChunkDrawWords = 7u;
+static_assert(MeshDispatchWords == 14u);
+
+void RenderExecutor::RecordEmulatedMeshChunks(CommandBuffer& buffer, const ShaderVertexInputInfo& vs_input_info, const Buffer& records,
+                                              uint64_t records_offset, const DrawIndirectArgs& indirect, uint32_t chunks,
+                                              uint32_t index_size, uint32_t index_limit, uint64_t index_data) {
+	const auto&    mesh    = vs_input_info.mesh;
+	const auto     scratch = MeshScratchFor(vs_input_info);
+	const uint32_t count   = indirect.count * chunks;
+	EXIT_IF(!scratch || chunks == 0);
+	auto& commands = GrowBuffer(m_mesh_draw_commands, uint64_t {count} * (MeshDispatchWords + MeshChunkDrawWords) * sizeof(uint32_t),
+	                            "indirect mesh draw records");
+	auto&          kernels = m_context.GetComputeKernels();
+	const auto     base    = records_offset & ~uint64_t {15}; // (root descriptor alignment)
+	const uint32_t constants[] {static_cast<uint32_t>((records_offset - base) / 4),
+	                            indirect.count,
+	                            indirect.stride / 4,
+	                            index_size,
+	                            index_limit,
+	                            mesh.InputPrimitiveSize(),
+	                            mesh.primitives_per_group * mesh.InputPrimitiveStep(),
+	                            static_cast<uint32_t>(std::min<uint64_t>(scratch->budget, UINT32_MAX)),
+	                            chunks,
+	                            scratch->primitive_slots * scratch->primitive_size,
+	                            static_cast<uint32_t>(index_data),
+	                            static_cast<uint32_t>(index_data >> 32u)};
+	ComputeKernels::Bindings bindings;
+	bindings.input        = &records;
+	bindings.input_offset = base;
+	bindings.output       = &commands;
+	bindings.constants    = constants;
+	kernels.Dispatch(buffer, kernels.Get(GPU_TILER_MESH_EMULATION_RECORDS_SPV), bindings, (count + 63u) / 64u, 1, 1);
+	commands.Use(buffer, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+}
+
+void RenderExecutor::RecordEmulatedMeshDrawIndirect(CommandBuffer& buffer, const ShaderVertexInputInfo& vs_input_info,
+                                                    const PipelineCache::Pipeline& compute, const PipelineCache::Pipeline& graphics,
+                                                    uint32_t chunk_count) {
+	const auto scratch = MeshScratchFor(vs_input_info);
+	EXIT_IF(!scratch || m_mesh_draw_commands == nullptr);
+	const auto primitive_size = scratch->primitive_size;
+	const bool primitive_ids  = vs_input_info.mesh.output_primitive_id;
+	PrepareMeshScratchBuffers(primitive_ids);
+	auto*      list     = buffer.Handle();
+	auto&      trace    = D3D12::GetGpuTrace();
+	const auto records  = m_mesh_records->GpuAddress();
+	const auto indices  = m_mesh_indices->GpuAddress();
+	const auto ids      = primitive_ids ? m_mesh_primitive_ids->GpuAddress() : records;
+	auto*      commands = m_mesh_draw_commands->Resource();
+
+	list->IASetPrimitiveTopology(primitive_size == 1u   ? D3D_PRIMITIVE_TOPOLOGY_POINTLIST
+	                             : primitive_size == 2u ? D3D_PRIMITIVE_TOPOLOGY_LINELIST
+	                                                    : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	auto*          dispatch_signature = MeshEmulationDispatchSignature(compute);
+	auto*          draw_signature     = DrawSignature(graphics, true, MeshChunkDrawWords * sizeof(uint32_t));
+	const uint64_t draws              = uint64_t {chunk_count} * MeshDispatchWords * sizeof(uint32_t);
+	// A draw command starts with the runtime data, which a pipeline without it skips.
+	const uint64_t skip = graphics.layout.runtime_data ? 0u : 2u * sizeof(uint32_t);
+	// As many indices as a chunk can have.
+	const D3D12_INDEX_BUFFER_VIEW view {indices, static_cast<UINT>(std::min(scratch->budget * scratch->group_indices, MeshIndexBytes)),
+	                                    DXGI_FORMAT_R32_UINT};
+	const auto& compute_layout = compute.layout;
+	for (uint32_t chunk = 0; chunk < chunk_count; chunk++) {
+		// The compute shader writes the chunk's vertices and triangles (a chunk past the record's has no groups).
+		m_mesh_records->Use(buffer, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		m_mesh_indices->Use(buffer, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		if (primitive_ids) {
+			m_mesh_primitive_ids->Use(buffer, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		}
+		// (Root descriptors are set after the transitions, as in RecordEmulatedMeshDraw.)
+		list->SetComputeRootUnorderedAccessView(compute_layout.MeshScratchParameter(), records);
+		list->SetComputeRootUnorderedAccessView(compute_layout.MeshScratchParameter() + 1, indices);
+		list->SetComputeRootUnorderedAccessView(compute_layout.MeshScratchParameter() + 2, ids);
+		auto slot = trace.Begin(list, &compute.trace);
+		list->SetPipelineState(compute.pipeline);
+		list->ExecuteIndirect(dispatch_signature, 1, commands, uint64_t {chunk} * MeshDispatchWords * sizeof(uint32_t), nullptr, 0);
+		trace.End(list, slot);
+		m_statistics.dispatches++;
+		buffer.GlobalMemoryBarrier();
+
+		// One indexed draw of the chunk's slots.
+		m_mesh_records->Use(buffer, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+		m_mesh_indices->Use(buffer, D3D12_RESOURCE_STATE_INDEX_BUFFER);
+		if (primitive_ids) {
+			m_mesh_primitive_ids->Use(buffer, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+		}
+		list->SetGraphicsRootShaderResourceView(graphics.layout.MeshScratchParameter(), records);
+		list->SetGraphicsRootShaderResourceView(graphics.layout.MeshScratchParameter() + 1, ids);
+		list->IASetIndexBuffer(&view);
+		slot = trace.Begin(list, &graphics.trace);
+		list->SetPipelineState(graphics.pipeline);
+		list->ExecuteIndirect(draw_signature, 1, commands, draws + uint64_t {chunk} * MeshChunkDrawWords * sizeof(uint32_t) + skip,
+		                      nullptr, 0);
+		trace.End(list, slot);
+	}
+	Common::DebugCounters::Add(Common::DebugCounters::Counter::Draws);
+}
+
+// Non-indexed indirect fans draw the pattern's indices (m_fan_pattern), for fans of this many vertices at most: a longer one draws
+// its first ones.
+constexpr uint32_t FanPatternVertices = 65536;
+// What the index regions of an indirect draw of indexed fans may take together (a region per record, room for the triangles of
+// INDEX_BUFFER_SIZE indices); a bigger draw goes to the CPU.
+constexpr uint64_t FanRegionBytes = uint64_t {16} << 20u;
+constexpr uint32_t FanCommandWords = 7u;
+
+bool RenderExecutor::IndirectFansOnGpu(uint32_t records, uint32_t index_limit, uint32_t index_element_size) {
+	if (index_limit == 0) {
+		return true;
+	}
+	return (index_element_size == 2 || index_element_size == 4) &&
+	       uint64_t {records} * 3u * index_limit * sizeof(uint32_t) <= FanRegionBytes;
+}
+
+RenderExecutor::IndirectFans RenderExecutor::RecordIndirectFans(CommandBuffer& buffer, const DrawCallInfo& draw, const DrawEmitInfo& emit,
+                                                                const Buffer& records, uint64_t records_offset,
+                                                                const PreparedIndexBuffer& guest_indices, uint32_t index_element_size,
+                                                                bool restart) {
+	auto&          kernels  = m_context.GetComputeKernels();
+	auto*          pipeline = kernels.Get(GPU_TILER_FAN_RECORDS_SPV);
+	const auto&    indirect = emit.indirect;
+	const uint32_t count    = indirect.count;
+	IndirectFans   fans;
+	if (!draw.indexed) {
+		constexpr uint32_t Triangles = FanPatternVertices - 2u;
+		if (m_fan_pattern == nullptr) {
+			m_fan_pattern = std::make_unique<Buffer>(m_context.GetGraphics(), m_context.GetCommandScheduler(), MemoryUsage::DeviceLocal, 0,
+			                                         uint64_t {Triangles} * 3u * sizeof(uint32_t));
+			m_fan_pattern->SetName("indirect fan pattern");
+			const uint32_t           constants[] {2u, Triangles};
+			ComputeKernels::Bindings pattern;
+			pattern.input     = &records; // (not read)
+			pattern.output    = m_fan_pattern.get();
+			pattern.constants = constants;
+			kernels.Dispatch(buffer, pipeline, pattern, (Triangles + 63u) / 64u, 1, 1);
+		}
+		auto&          commands = GrowBuffer(m_draw_records, uint64_t {count} * FanCommandWords * sizeof(uint32_t), "indirect draw records");
+		const auto     base     = records_offset & ~uint64_t {15}; // (root descriptor alignment)
+		const uint32_t constants[] {0u, count, static_cast<uint32_t>((records_offset - base) / 4), indirect.stride / 4, 0u, FanPatternVertices};
+		ComputeKernels::Bindings bindings;
+		bindings.input        = &records;
+		bindings.input_offset = base;
+		bindings.output       = &commands;
+		bindings.constants    = constants;
+		kernels.Dispatch(buffer, pipeline, bindings, (count + 63u) / 64u, 1, 1);
+		commands.Use(buffer, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+		m_fan_pattern->Use(buffer, D3D12_RESOURCE_STATE_INDEX_BUFFER);
+		fans.commands = &commands;
+		fans.indices  = {m_fan_pattern->GpuAddress(), static_cast<UINT>(m_fan_pattern->Size()), DXGI_FORMAT_R32_UINT};
+		return fans;
+	}
+	// Indexed: the records are copied to the start of the output (the kernel's input is the guest's indices), the commands follow,
+	// then a region of triangles per record.
+	EXIT_IF(guest_indices.buffer == nullptr || (index_element_size != 2 && index_element_size != 4));
+	const uint32_t record_dwords = (count - 1u) * (indirect.stride / 4) + 5u;
+	const uint32_t command_base  = (record_dwords + 3u) & ~3u;
+	const uint32_t index_base    = (command_base + count * FanCommandWords + 3u) & ~3u;
+	const uint32_t region        = 3u * draw.index_count;
+	auto&          output        = GrowBuffer(m_draw_records, (uint64_t {index_base} + uint64_t {count} * region) * sizeof(uint32_t),
+	                                          "indirect draw records");
+	output.CopyFrom(buffer, records, records_offset, 0, uint64_t {record_dwords} * sizeof(uint32_t));
+	const auto     base = guest_indices.offset & ~uint64_t {15}; // (root descriptor alignment)
+	const uint32_t constants[] {1u,
+	                            count,
+	                            0u,
+	                            indirect.stride / 4,
+	                            command_base,
+	                            0u,
+	                            static_cast<uint32_t>((guest_indices.offset - base) / index_element_size),
+	                            index_element_size,
+	                            draw.index_count,
+	                            restart ? 1u : 0u,
+	                            index_element_size == 2 ? 0xffffu : UINT32_MAX,
+	                            index_base,
+	                            region};
+	ComputeKernels::Bindings bindings;
+	bindings.input        = guest_indices.buffer;
+	bindings.input_offset = base;
+	bindings.output       = &output;
+	bindings.constants    = constants;
+	kernels.Dispatch(buffer, pipeline, bindings, (count + 63u) / 64u, 1, 1);
+	output.Use(buffer, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_INDEX_BUFFER);
+	fans.commands = &output;
+	fans.offset   = uint64_t {command_base} * sizeof(uint32_t);
+	fans.indices  = {output.GpuAddress() + uint64_t {index_base} * sizeof(uint32_t),
+	                 static_cast<UINT>(uint64_t {count} * region * sizeof(uint32_t)), DXGI_FORMAT_R32_UINT};
+	return fans;
 }
 
 // As upstream's Vulkan renderer (renderer/renderCommands.cpp): a rect-list draw with copy_depth_to_color copies the depth target's
@@ -777,6 +1036,15 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 	const uint32_t mesh_groups =
 		return;
 	}
+	// An indirect draw of a mesh program run as a compute shader: its records' chunks, which the mesh_emulation_records kernel works
+	// out on the GPU (RecordEmulatedMeshChunks). (ResolveDrawEmit sends records that need more to the CPU.)
+	const uint32_t mesh_chunks =
+	    emulated_mesh && mesh_indirect ? EmulatedMeshIndirectChunks(vs_input_info, emit.indirect.count, draw.index_count) : 0;
+	if (emulated_mesh && mesh_indirect && mesh_chunks == 0) {
+		log_skip("an indirect mesh draw too big for the compute emulation's chunks");
+		CountSkippedDraw("mesh draw size");
+		return;
+	}
 	m_statistics.draws++;
 
 	// What is drawn: the guest draw, or the triangle list replacing its fans. Reading guest
@@ -786,6 +1054,14 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 	int32_t               vertex_offset = emit.vertex_offset;
 	DrawIndexBufferSource indices       = index_source;
 	std::vector<uint32_t> fan_list;
+	// An indirect draw of fans: the fan_records kernel makes each record a triangle list's (RecordIndirectFans, below).
+	const bool indirect_fans = !mesh && topology == vk::PrimitiveTopology::eTriangleFan && emit.indirect.address != 0;
+	const bool fan_restart   = indirect_fans && primitive_restart_enable;
+	if (indirect_fans) {
+		indexed                  = true;
+		topology                 = vk::PrimitiveTopology::eTriangleList;
+		primitive_restart_enable = false;
+	} else if (!mesh && topology == vk::PrimitiveTopology::eTriangleFan) {
 		// Legacy quads are drawn as fans of 4 vertices each.
 		const bool quads = buffer.GetUserConfig().GetPrimType() ==
 		                   Prospero::PrimitiveType::kQuadListLegacy;
@@ -839,6 +1115,14 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 	if (!mesh) {
 		AcquireVertexBuffers(buffer, vs_input_info, vertex_bindings);
 		index_binding   = PrepareIndexBuffer(buffer, indices);
+	}
+	// Indirect records the GPU reads (DrawEmitInfo::indirect), which have the layout of D3D12's draw arguments.
+	std::pair<Buffer*, uint64_t> indirect_records {};
+	if (emit.indirect.address != 0) {
+		const auto size = static_cast<uint64_t>(emit.indirect.count - 1) * emit.indirect.stride +
+		                  (draw.indexed ? sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) : sizeof(D3D12_DRAW_ARGUMENTS));
+		indirect_records = m_context.GetBufferCache().ObtainBuffer(emit.indirect.address, size, false);
+		EXIT_IF(indirect_records.first == nullptr || (indirect_records.second & 3u) != 0);
 	}
 
 	// D3D12 has no feedback loops. A depth target the pixel stage samples while the draw writes neither depth nor stencil (nor clears
@@ -966,6 +1250,8 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 	if (vertex_bindings.count != 0) {
 		list->IASetVertexBuffers(0, vertex_bindings.count, vertex_views.data());
 	}
+	// (The guest indices of indirect fans are the fan_records kernel's input; the draw has the kernel's indices.)
+	if (index_binding.buffer != nullptr && !indirect_fans) {
 		index_binding.buffer->Use(buffer, D3D12_RESOURCE_STATE_INDEX_BUFFER);
 		const D3D12_INDEX_BUFFER_VIEW view {index_binding.buffer->GpuAddress() + index_binding.offset,
 		                                    static_cast<UINT>(indices.size),
@@ -984,6 +1270,11 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 	runtime.first_vertex = emulated_mesh || tessellation ? 0u : static_cast<uint32_t>(vertex_offset);
 	runtime.base_instance   = emulated_mesh || tessellation ? 0u : emit.first_instance;
 	runtime.is_indexed_draw = (draw.indexed || emulated_mesh || tessellation) ? 1u : 0u;
+	if (emulated_mesh && mesh_indirect) {
+		// (Before the compute shader's bindings: the kernel's dispatch sets its own.)
+		RecordEmulatedMeshChunks(buffer, vs_input_info, *indirect_records.first, indirect_records.second, emit.indirect, mesh_chunks,
+		                         index_source.guest_element_size, draw.index_count, mesh_index_data);
+	}
 	if (emulated_mesh) {
 		// The compute shader is the mesh program's own stage: its bindings go to the compute root
 		// signature; the pixel stage's go to the graphics one below.
@@ -1045,11 +1336,98 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 		buffer.GlobalMemoryBarrier();
 	}
 	if (emulated_mesh) {
+		if (mesh_indirect) {
+			RecordEmulatedMeshDrawIndirect(buffer, vs_input_info, *mesh_compute, pipeline, emit.indirect.count * mesh_chunks);
+		} else {
+			RecordEmulatedMeshDraw(buffer, vs_input_info, *mesh_compute, pipeline, draw_data, mesh_groups, draw.instance_count);
+		}
 		if (writes_memory) {
 			buffer.GlobalMemoryBarrier();
 		}
 		m_read_only_depth = {};
 		return;
+	}
+	// An indirect draw: ExecuteIndirect reads the guest's records. A pipeline with spirv_to_dxil's runtime data also takes each
+	// draw's first vertex and base instance from them, from a copy where they precede each record (the draw_records kernel).
+	ID3D12CommandSignature* indirect_signature = nullptr;
+	const Buffer*           indirect_buffer    = indirect_records.first;
+	uint64_t                indirect_offset    = indirect_records.second;
+	if (indirect_buffer != nullptr && mesh) {
+		// An indirect mesh draw, as upstream's task shader draws it (gpu_mesh_indirect.task): the mesh_records kernel writes each
+		// record's draw parameters and groups, which ExecuteIndirect sets and launches (MeshDrawSignature).
+		constexpr uint32_t CommandWords = IR::PushData::MeshDrawDwordCount + 3u;
+		const uint64_t     size         = uint64_t {emit.indirect.count} * CommandWords * sizeof(uint32_t);
+		if (m_mesh_draw_commands == nullptr || m_mesh_draw_commands->Size() < size) {
+			if (m_mesh_draw_commands != nullptr) {
+				// (The list may still read the old one.)
+				m_context.GetCommandScheduler().DeferOperation([old = std::move(m_mesh_draw_commands)]() mutable { old.reset(); });
+			}
+			m_mesh_draw_commands = std::make_unique<Buffer>(m_context.GetGraphics(), m_context.GetCommandScheduler(), MemoryUsage::DeviceLocal, 0,
+			                                          std::max<uint64_t>(size, 4096));
+			m_mesh_draw_commands->SetName("indirect mesh draw records");
+		}
+		// D3D12 limits a mesh dispatch to 65535 groups per dimension and 2^22 in total (MeshGroupCount).
+		const auto&    mesh_info  = vs_input_info.mesh;
+		auto&          kernels    = m_context.GetComputeKernels();
+		const auto     base       = indirect_offset & ~uint64_t {15}; // (root descriptor alignment)
+		const uint32_t constants[] {static_cast<uint32_t>((indirect_offset - base) / 4),
+		                            emit.indirect.count,
+		                            emit.indirect.stride / 4,
+		                            index_source.guest_element_size,
+		                            draw.index_count,
+		                            mesh_info.InputPrimitiveSize(),
+		                            mesh_info.primitives_per_group * mesh_info.InputPrimitiveStep(),
+		                            D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION,
+		                            D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION,
+		                            1u << 22u,
+		ComputeKernels::Bindings records;
+		records.input        = indirect_buffer;
+		records.input_offset = base;
+		records.output       = m_mesh_draw_commands.get();
+		records.constants    = constants;
+		kernels.Dispatch(buffer, kernels.Get(GPU_TILER_MESH_RECORDS_SPV), records, (emit.indirect.count + 63u) / 64u, 1, 1);
+		indirect_buffer    = m_mesh_draw_commands.get();
+		indirect_offset    = 0;
+		indirect_signature = MeshDrawSignature(pipeline);
+		indirect_buffer->Use(buffer, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+	} else if (indirect_buffer != nullptr && indirect_fans) {
+		// Fans as triangle lists: the kernel's records (each after its runtime data, which a pipeline without it skips) and indices.
+		const auto fans = RecordIndirectFans(buffer, draw, emit, *indirect_buffer, indirect_offset, index_binding,
+		                                     index_source.guest_element_size, fan_restart);
+		list->IASetIndexBuffer(&fans.indices);
+		indirect_buffer    = fans.commands;
+		indirect_offset    = fans.offset + (pipeline.layout.runtime_data ? 0u : 2u * sizeof(uint32_t));
+		indirect_signature = DrawSignature(pipeline, true, 7u * sizeof(uint32_t));
+	} else if (indirect_buffer != nullptr) {
+		const uint32_t words = draw.indexed ? 5u : 4u;
+		if (pipeline.layout.runtime_data) {
+			const uint64_t size = uint64_t {emit.indirect.count} * (words + 2u) * sizeof(uint32_t);
+			if (m_draw_records == nullptr || m_draw_records->Size() < size) {
+				if (m_draw_records != nullptr) {
+					// (The list may still read the old one.)
+					m_context.GetCommandScheduler().DeferOperation([old = std::move(m_draw_records)]() mutable { old.reset(); });
+				}
+				m_draw_records = std::make_unique<Buffer>(m_context.GetGraphics(), m_context.GetCommandScheduler(),
+				                                          MemoryUsage::DeviceLocal, 0, std::max<uint64_t>(size, 4096));
+				m_draw_records->SetName("indirect draw records");
+			}
+			auto&          kernels    = m_context.GetComputeKernels();
+			const auto     base       = indirect_offset & ~uint64_t {15}; // (root descriptor alignment)
+			const uint32_t constants[] {static_cast<uint32_t>((indirect_offset - base) / 4), emit.indirect.count,
+			                            emit.indirect.stride / 4, draw.indexed ? 1u : 0u};
+			ComputeKernels::Bindings records;
+			records.input        = indirect_buffer;
+			records.input_offset = base;
+			records.output       = m_draw_records.get();
+			records.constants    = constants;
+			kernels.Dispatch(buffer, kernels.Get(GPU_TILER_DRAW_RECORDS_SPV), records, (emit.indirect.count + 63u) / 64u, 1, 1);
+			indirect_buffer = m_draw_records.get();
+			indirect_offset = 0;
+			indirect_signature = DrawSignature(pipeline, draw.indexed, (words + 2u) * sizeof(uint32_t));
+		} else {
+			indirect_signature = DrawSignature(pipeline, draw.indexed, emit.indirect.stride);
+		}
+		indirect_buffer->Use(buffer, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
 	}
 	auto&      trace = D3D12::GetGpuTrace();
 	const auto slot  = trace.Begin(list, &pipeline.trace);
@@ -1075,6 +1453,10 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 	} else {
 		list->IASetPrimitiveTopology(PrimitiveTopology(topology));
 		const auto record = [&]() {
+			if (indirect_signature != nullptr) {
+				list->ExecuteIndirect(indirect_signature, emit.indirect.count, indirect_buffer->Resource(), indirect_offset,
+				                      nullptr, 0);
+			} else if (indexed) {
 				list->DrawIndexedInstanced(count, draw.instance_count, 0, vertex_offset, emit.first_instance);
 			} else {
 				list->DrawInstanced(count, draw.instance_count, static_cast<uint32_t>(vertex_offset), emit.first_instance);

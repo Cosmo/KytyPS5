@@ -500,6 +500,18 @@ ShaderProgramCache::GraphicsPrograms ShaderProgramCache::GetGraphicsPrograms(
 				return {};
 			}
 		}
+		// The records' draw parameters come per record (HostShaderFeatures::indirect_mesh_parameters_in_push_data; with the
+		// compute emulation from the D3D12 renderer's mesh_emulation_records kernel), without a first instance: a packet that
+		// patches one has its records read on the CPU.
+		if (indirect_draw && indirect_offsets.instance == ShaderIndirectOffsets::None) {
+			vertex_info[0].indirect_offsets = indirect_offsets;
+			vertex_info[0].indirect_draw    = true;
+		} else if (indirect_draw) {
+			static std::atomic_bool logged = false;
+			if (!logged.exchange(true, std::memory_order_relaxed)) {
+				Log::WriteToConsoleAndLog("Shaders: indirect mesh draws whose packets patch a first instance: their records are read on the CPU\n");
+			}
+		}
 	}
 	ShaderParams pixel_params;
 	if (pixel_active) {

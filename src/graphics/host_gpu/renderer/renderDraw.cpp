@@ -649,13 +649,16 @@ static void LogDrawStateIfNeeded(const CommandBuffer& buffer, const DrawCallInfo
 
 // Vulkan offsets for a prepared draw, or nullopt when its indirect records need the CPU:
 // quad-list draws for counts, tessellation draws for the index/SGPR prolog and mesh draws without
-// room for the task payload. Indirect records carry their own offsets.
+// room for the task payload. Indirect records carry their own offsets. `index_limit` and
+// `index_element_size`: an indexed draw's INDEX_BUFFER_SIZE and index size, 0 otherwise.
 static std::optional<DrawEmitInfo> ResolveDrawEmit(const HW::UserConfig&        ucfg,
                                                    const ShaderVertexInputInfo& vs,
                                                    DrawOffsetSource             source,
                                                    int32_t                      first_vertex,
                                                    uint32_t                     first_instance,
-                                                   const DrawIndirectArgs&      indirect) {
+                                                   const DrawIndirectArgs&      indirect,
+                                                   [[maybe_unused]] uint32_t index_limit,
+                                                   [[maybe_unused]] uint32_t index_element_size) {
 	if ((indirect.address != 0 || source == DrawOffsetSource::IndirectArgs) &&
 	    ucfg.GetIndexOffset() != 0) {
 		static std::once_flag warning_once;
@@ -671,6 +674,29 @@ static std::optional<DrawEmitInfo> ResolveDrawEmit(const HW::UserConfig&        
 		    vs.indirect_offsets != indirect.offsets) {
 			return std::nullopt;
 		}
+#if defined(KYTY_GPU_BACKEND_D3D12)
+		// D3D12 has no fans: the GPU makes each record a triangle list's, except where that does not fit
+		// (RenderExecutor::IndirectFansOnGpu).
+		if (vs.logical_stage != ShaderType::Mesh &&
+		    (ucfg.GetPrimType() == Prospero::PrimitiveType::kTriFan ||
+		     ucfg.GetPrimType() == Prospero::PrimitiveType::kPolygon) &&
+		    !RenderExecutor::IndirectFansOnGpu(indirect.count, index_limit, index_element_size)) {
+				Log::WriteToConsoleAndLog("GPU: indirect triangle fans or polygons with 8-bit indices, or too many indices for the GPU's "
+				                          "index regions: their records are read on the CPU\n");
+			return std::nullopt;
+		}
+		// A mesh program run as a compute shader takes indexed records on the GPU, in chunks
+		// (RenderExecutor::EmulatedMeshIndirectChunks).
+		if (vs.logical_stage == ShaderType::Mesh && vs.mesh.compute_emulation &&
+		    RenderExecutor::EmulatedMeshIndirectChunks(vs, indirect.count, index_limit) == 0) {
+			static std::once_flag logged;
+			std::call_once(logged, [] {
+				Log::WriteToConsoleAndLog("GPU: indirect mesh draws run as compute shaders that are not indexed, or need more "
+				                          "chunks than the GPU's: their records are read on the CPU\n");
+			});
+			return std::nullopt;
+		}
+#endif
 		return DrawEmitInfo {.indirect = indirect};
 	}
 	if (source == DrawOffsetSource::IndirectArgs) {
@@ -763,7 +789,8 @@ bool RenderExecutor::DrawIndex(CommandBuffer& buffer, const DrawIndexArgs& args)
 
 	LogDrawStateIfNeeded(buffer, draw, state, m_targets, args.index_type_and_size, args.index_addr);
 	const auto emit = ResolveDrawEmit(ucfg, state.vertex_info[0], args.offset_source,
-	                                  args.base_vertex, args.first_instance, args.indirect);
+	                                  args.base_vertex, args.first_instance, args.indirect, args.index_count,
+	                                  index_source.guest_element_size);
 	if (emit) {
 		ExecutePreparedDraw(buffer, draw, state, *emit, index_source);
 	}
@@ -842,7 +869,7 @@ bool RenderExecutor::DrawAuto(CommandBuffer& buffer, const DrawAutoArgs& args) {
 	LogDrawStateIfNeeded(buffer, draw, state, m_targets, 0, nullptr);
 	const auto emit = ResolveDrawEmit(ucfg, state.vertex_info[0], args.offset_source,
 	                                  static_cast<int32_t>(args.first_vertex), args.first_instance,
-	                                  args.indirect);
+	                                  args.indirect, 0, 0);
 	if (emit) {
 		ExecutePreparedDraw(buffer, draw, state, *emit, {});
 	}
