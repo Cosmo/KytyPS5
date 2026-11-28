@@ -58,6 +58,10 @@ struct HostShaderFeatures {
 	// The host's waves have more than 32 lanes also for programs of 32 (D3D12 on the Series X runs them in 64-lane waves): the
 	// active lanes of such a program can all be in the ballot's second word, so the first active lane is searched in both.
 	bool wave32_in_wider_waves = false;
+	// Profile::native_float_min_max holds for compute programs only: the host checked it with a compute program, and its other stages
+	// run in another float mode (the Series X: a particle trail's pixel program drew bright, solid quads with the GPU's own min/max).
+	// The other stages emulate the guest's min/max.
+	bool native_float_min_max_compute_only = false;
 	// Loads from guest buffers at a slot the shader fixes (buffer views, which read 0 past their end on D3D12) run for every lane,
 	// and their value is chosen afterwards, instead of branching around them on the lane's EXEC bit and the bounds check. Loads
 	// have no side effect, so the result is the same; the shaders get far fewer blocks, which the Xbox's driver compiles much faster.
