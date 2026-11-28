@@ -182,3 +182,4 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | UWP app: CPU panel in the overlay | A panel with the app's CPU share, the cores and the busiest threads (Settings › Overlay › CPU on screen) | none | Series X: works in a game |
 | UWP app: swap file and write faults in the overlay | Full's frame graph can show the swap file's traffic and waits, and Full counts write faults | none | No test recorded |
 | UWP app: version and commit in the overlay | Full and Detailed show the app's version and commit on their last line | none | Series X: looked at by the user |
+| UWP app: hitches panel | A panel with upstream's hitches of the last 10 s and where a frame's time goes; the frame graph marks hitches and holds long frames | none | Series X: shows in a game |
