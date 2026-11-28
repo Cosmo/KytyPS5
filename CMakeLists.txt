@@ -445,9 +445,12 @@ add_gpu_blit_shader(gpu_imgui_hdr gpu_video_out_overlay.frag -DIMGUI_HDR=1)
 add_gpu_blit_shader(gpu_pssr_linear gpu_pssr_linear.comp)
 add_gpu_blit_shader(gpu_bvh_mirror gpu_bvh_mirror.comp)
 add_gpu_blit_shader(gpu_bvh_walk gpu_bvh_mirror.comp -DWALK=1)
+if(KYTY_BUILD_UWP)
+	add_gpu_blit_shader(gpu_pssr_input gpu_pssr_input.comp)
 	# The tessellation emulation's tessellator (ShaderRecompiler::IR::TessEmulation).
 	add_gpu_blit_shader(gpu_tess_tessellate gpu_tess_tessellate.comp)
 	add_gpu_blit_shader(gpu_tess_scan gpu_tess_scan.comp)
+endif()
 if(KYTY_GPU_BACKEND STREQUAL "D3D12")
 	# Color clears selected on the GPU, drawn where predication does not work (D3D12 BlitHelper::ClearSelected).
 	add_gpu_blit_shader(gpu_clear_selected_float gpu_clear_selected.frag)

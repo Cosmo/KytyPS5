@@ -9,12 +9,15 @@ namespace Libs::Graphics::FrameResolution {
 // What a game renders at and outputs, per frame, for the app's overlay: the size of the picture it flips (output) and the largest viewport it
 // draws its scene into (render: draws with color targets and a depth target, so neither shadow maps nor 2D passes), taken at each flip. A game
 struct Sizes {
+	bool     fsr            = false; // the picture was upscaled by FSR as the game's PSSR upscaler
 };
 
 namespace Detail {
 inline std::atomic<uint64_t> g_render {0};      // the frame being drawn: width << 32 | height
 inline std::atomic<uint64_t> g_last_output {0}; // the last flipped frame
 inline std::atomic<uint64_t> g_last_render {0};
+inline std::atomic<bool>     g_fsr {false};     // the frame being drawn was upscaled by FSR (PSSR)
+inline std::atomic<bool>     g_last_fsr {false};
 
 [[nodiscard]] inline uint64_t Pack(uint32_t width, uint32_t height) {
 	return (static_cast<uint64_t>(width) << 32u) | height;
@@ -37,9 +40,17 @@ inline void NoteRender(uint32_t width, uint32_t height) {
 inline void NoteOutput(uint32_t width, uint32_t height) {
 	Detail::g_last_output.store(Detail::Pack(width, height), std::memory_order_relaxed);
 	Detail::g_last_render.store(Detail::g_render.exchange(0, std::memory_order_relaxed), std::memory_order_relaxed);
+	Detail::g_last_fsr.store(Detail::g_fsr.exchange(false, std::memory_order_relaxed), std::memory_order_relaxed);
+}
+
+// The game's PSSR request was upscaled by FSR (the D3D12 renderer).
+inline void NoteFsrUpscale() {
+	Detail::g_fsr.store(true, std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline Sizes Last() {
+	        static_cast<uint32_t>(display >> 32u), static_cast<uint32_t>(display),
+	        Detail::g_last_fsr.load(std::memory_order_relaxed)};
 }
 
 } // namespace Libs::Graphics::FrameResolution

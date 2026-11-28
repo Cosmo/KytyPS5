@@ -119,3 +119,9 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | D3D12: draw targets and mesh indices as upstream | Draw targets live on the executor and mesh draws read their indices through the guest buffer table, as upstream's renderer | `spirv/spirvEmitterMemory.cpp`, `spirv/spirvEmitterModule.cpp`, `tests/shaderCfgTests.cpp` | Series X: in every release since |
 | D3D12: upstream's resolve cache | The D3D12 render context owns upstream's resolve cache and hands it to the texture cache | `CMakeLists.txt`, `renderer/resolveCache.cpp` | Series X: in every release since |
 | D3D12: upstream's batched BDA uploads | Guest memory that shaders read by address is uploaded in one batch behind one barrier pair | `renderer/cache/bufferCache.cpp` | Series X: in every release since |
+
+## Picture and frame rate
+
+| Change | What | Upstream files touched | Checked |
+| --- | --- | --- | --- |
+| D3D12: FSR as the PSSR upscaler | Upstream's PSSR upscaler option on the Xbox: Linear (the default) or FSR 3.1, compiled from the FidelityFX SDK source into the app, one context per PSSR context | `CMakeLists.txt` | No test recorded |

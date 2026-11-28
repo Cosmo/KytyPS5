@@ -39,6 +39,7 @@ struct ShaderStatistics {
 // The size of the picture the game flipped last (output) and of the largest viewport it drew its scene into for it (render; 0 without a
 // scene) (window.cpp, Libs::Graphics::FrameResolution); all 0 before the first flip.
 struct FrameResolutions {
+	bool     fsr            = false; // the picture was upscaled by FSR as the game's PSSR upscaler
 };
 [[nodiscard]] FrameResolutions CurrentFrameResolutions();
 
