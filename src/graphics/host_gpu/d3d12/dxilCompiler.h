@@ -5,6 +5,7 @@
 #include "common/threads.h"
 #include "graphics/shader/shader.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -58,7 +59,13 @@ struct VertexRuntimeData {
 	float    viewport_height = 0.0f;
 	uint32_t view_index      = 0;
 	float    depth_bias      = 0.0f;
+	// Ours, after spirv_to_dxil's fields (within RuntimeDataDwords): the depth range a geometry shader applies where the viewport
+	// cannot hold it (rectListShader.h, bytes 36 and 40).
+	float depth_scale  = 1.0f;
+	float depth_offset = 0.0f;
 };
+static_assert(offsetof(VertexRuntimeData, depth_scale) == 36 && offsetof(VertexRuntimeData, depth_offset) == 40);
+static_assert(sizeof(VertexRuntimeData) <= RuntimeDataDwords * 4);
 inline constexpr uint32_t ZFlipShift = 16;
 
 // Saves shaders for reproducing them with spirv2dxil, in _ShaderDumps relative to the working

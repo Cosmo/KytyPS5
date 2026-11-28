@@ -38,6 +38,8 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace Libs::Graphics {
@@ -181,9 +183,42 @@ uint32_t MeshGroupCount(CommandBuffer& buffer, const DrawCallInfo& draw,
 // Guest viewports and scissors, and the Y flips of the runtime data. D3D12 viewports have
 // positive heights, so a guest viewport that maps clip-space +Y down flips Y in the last vertex
 // stage instead.
+// Viewport slot `i`'s depth range as the guest maps clip space's near and far ends (not clamped to 0 to 1).
+std::pair<float, float> GuestDepthRange(const HW::Context& ctx, uint32_t i) {
+	const auto& guest = ctx.GetScreenViewport().viewports[i];
+	return {guest.zoffset - (ctx.GetClipControl().dx_clip_space ? 0.0f : guest.zscale), guest.zscale + guest.zoffset};
+}
+
+// Whether a draw's depth range leaves 0 to 1, which D3D12 viewports cannot hold (upstream's Vulkan renderer enables
+// VK_EXT_depth_range_unrestricted): its pipeline then applies the range in a geometry shader and clamps depth instead of clipping
+// it (PipelineCache::GetGraphicsPipeline), as Xenia's D3D12 renderer does where the guest does not clip. Triangles and rect lists
+// only (the shader's input); with a viewport index, only when all the viewports have the range. Others are clamped (SetViewports).
+bool DepthRangeInShader(const HW::Context& ctx, const ShaderVertexInputInfo& vs_input_info, vk::PrimitiveTopology topology) {
+	if (!IsTriangleTopology(topology) && topology != vk::PrimitiveTopology::ePatchList) {
+		return false;
+	}
+	const auto outside = [](std::pair<float, float> range) {
+		return range.first < 0.0f || range.first > 1.0f || range.second < 0.0f || range.second > 1.0f;
+	};
+	const auto  first   = GuestDepthRange(ctx, 0);
+	const auto& outputs = vs_input_info.stage.module->info.info.outputs;
+	if (std::ranges::none_of(outputs, [](const auto& output) { return output.kind == IR::StageOutputKind::ViewportIndex; })) {
+		return outside(first);
+	}
+	const auto& viewports = ctx.GetScreenViewport().viewports;
+	for (uint32_t i = 0; i < std::size(viewports); i++) {
+		if (viewports[i].xscale != 0.0f && GuestDepthRange(ctx, i) != first) {
+			return false;
+		}
+	}
+	return outside(first);
+}
+
+// `depth_in_shader`: the pipeline's geometry shader applies the depth range (DepthRangeInShader): the viewports keep 0 to 1, and
+// the runtime data has the range's scale and offset.
 void SetViewports(const CommandBuffer& buffer, ID3D12GraphicsCommandList* list,
                   const ShaderVertexInputInfo& vs_input_info, uint32_t width, uint32_t height,
-                  D3D12::VertexRuntimeData& runtime) {
+                  D3D12::VertexRuntimeData& runtime, bool depth_in_shader) {
 	const auto& ctx     = buffer.GetRegisters();
 	const auto& vp      = ctx.GetScreenViewport();
 	const auto& clip    = ctx.GetClipControl();
@@ -215,10 +250,15 @@ void SetViewports(const CommandBuffer& buffer, ID3D12GraphicsCommandList* list,
 		out.Width    = w;
 		out.TopLeftY = flip ? y_center - y_scale : y_center + y_scale;
 		out.Height   = std::abs(y_scale) * 2.0f;
-		out.MinDepth = guest.zoffset - (clip.dx_clip_space ? 0.0f : guest.zscale);
-		out.MaxDepth = guest.zscale + guest.zoffset;
-		if (out.MinDepth < 0.0f || out.MinDepth > 1.0f || out.MaxDepth < 0.0f ||
-		    out.MaxDepth > 1.0f) {
+		std::tie(out.MinDepth, out.MaxDepth) = GuestDepthRange(ctx, i);
+		if (depth_in_shader) {
+			// z * (max - min) + w * min: the range from the host's 0 to 1
+			runtime.depth_scale  = out.MaxDepth - out.MinDepth;
+			runtime.depth_offset = out.MinDepth;
+			out.MinDepth         = 0.0f;
+			out.MaxDepth         = 1.0f;
+		} else if (out.MinDepth < 0.0f || out.MinDepth > 1.0f || out.MaxDepth < 0.0f ||
+		           out.MaxDepth > 1.0f) {
 			static std::atomic_bool warned = false;
 			WarnOnce(warned, "viewport depth ranges outside [0, 1] are clamped");
 			out.MinDepth = std::clamp(out.MinDepth, 0.0f, 1.0f);
@@ -1263,9 +1303,10 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 	const bool      only_back  = per_face && mode.cull_front;
 	RenderDepthInfo back_faces = m_targets.depth;
 	back_faces.stencil_front   = back_faces.stencil_back;
+	const bool depth_in_shader = !mesh && !tessellation && DepthRangeInShader(buffer.GetRegisters(), vs_input_info, topology);
 	const auto get_pipeline    = [&](const RenderDepthInfo& depth, PipelineCache::FacePass faces) -> PipelineCache::Pipeline& {
 		return m_context.GetPipelineCache().GetGraphicsPipeline(
-		    buffer, state, std::span {m_targets.colors, m_targets.color_count}, depth, strip_cut, faces);
+		    buffer, state, std::span {m_targets.colors, m_targets.color_count}, depth, strip_cut, faces, depth_in_shader);
 	};
 	auto& pipeline = get_pipeline(only_back ? back_faces : m_targets.depth,
 	                              per_face && !only_back ? PipelineCache::FacePass::Front : PipelineCache::FacePass::Guest);
@@ -1373,7 +1414,8 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 		               {reinterpret_cast<const uint8_t*>(compute_runtime), sizeof(compute_runtime)});
 	}
 	// (The last vertex stage's clip space: the TES's in a tessellated draw.)
-	SetViewports(buffer, list, tessellation ? state.vertex_info[2] : vs_input_info, targets.width, targets.height, runtime);
+	SetViewports(buffer, list, tessellation ? state.vertex_info[2] : vs_input_info, targets.width, targets.height, runtime,
+	             pipeline.depth_in_shader);
 	// The scene's size for the overlay: draws with color targets and a depth target, within the targets.
 	if (targets.color_count > 0 && targets.has_depth) {
 		FrameResolution::NoteRender(static_cast<uint32_t>(std::clamp(runtime.viewport_width, 0.0f, static_cast<float>(targets.width))),

@@ -99,6 +99,14 @@ public:
 		return builder.Build();
 	}
 
+	// The depth transform (rectListShader.h): from the runtime data in descriptor set `set`, before DefineEntry.
+	void UseDepthTransform(uint32_t set) {
+		if (set != NoDepthTransform) {
+			DeclareRuntimeData(set);
+			depth_transform = true;
+		}
+	}
+
 	// Emits the quad's corners as a triangle strip, in the tessellation domain's corner order.
 	std::vector<uint32_t> EmitGeometry() {
 		DefineEntry(spv::ExecutionModelGeometry);
@@ -115,7 +123,7 @@ public:
 			const auto position =
 			    computed ? Interpolate(positions[0], positions[1], positions[2], corners.weights)
 			             : Load(vec4_float_type, Access(ptr_input_vec4_float, gl_in, index, Int(0)));
-			Store(Access(ptr_output_vec4_float, gl_out, Int(0)), position);
+			StorePosition(position);
 			for (uint32_t i = 0; i < parameters.size(); i++) {
 				const auto input0 =
 				    Load(vec4_float_type, Access(ptr_input_vec4_float, inputs[i], Int(0)));
@@ -153,10 +161,27 @@ public:
 		          : Int(2);
 		for (uint32_t k = 0; k < 3; k++) {
 			const auto vertex = Result(spv::OpSMod, int_type, Result(spv::OpIAdd, int_type, first, Int(k)), Int(3));
-			Store(Access(ptr_output_vec4_float, gl_out, Int(0)),
-			      Load(vec4_float_type, Access(ptr_input_vec4_float, gl_in, vertex, Int(0))));
+			StorePosition(Load(vec4_float_type, Access(ptr_input_vec4_float, gl_in, vertex, Int(0))));
 			for (uint32_t i = 0; i < parameters.size(); i++) {
 				Store(outputs[i], Load(vec4_float_type, Access(ptr_input_vec4_float, inputs[i], vertex)));
+			}
+			builder.AddFunction(spv::OpEmitVertex);
+		}
+		builder.AddFunction(spv::OpEndPrimitive);
+
+		builder.AddFunction(spv::OpReturn);
+		builder.AddFunction(spv::OpFunctionEnd);
+		return builder.Build();
+	}
+
+	// Emits the triangle as it came (the depth transform alone).
+	std::vector<uint32_t> EmitPassThrough() {
+		geometry_vertices = 3;
+		DefineEntry(spv::ExecutionModelGeometry);
+		for (uint32_t k = 0; k < 3; k++) {
+			StorePosition(Load(vec4_float_type, Access(ptr_input_vec4_float, gl_in, Int(k), Int(0))));
+			for (uint32_t i = 0; i < parameters.size(); i++) {
+				Store(outputs[i], Load(vec4_float_type, Access(ptr_input_vec4_float, inputs[i], Int(k))));
 			}
 			builder.AddFunction(spv::OpEmitVertex);
 		}
@@ -171,23 +196,15 @@ public:
 	// parameters. The size is the vertex stage's parameter at PointSizeParameterLocation, the viewport's size the host's runtime data
 	// (spirv_to_dxil's dxil_spirv_vertex_runtime_data: viewport_width at byte 20, viewport_height at 24) in descriptor set
 	// runtime_data_set, binding 0.
-	std::vector<uint32_t> EmitPointSquares(uint32_t runtime_data_set) {
+	std::vector<uint32_t> EmitPointSquares(uint32_t runtime_data_set, bool with_depth_transform) {
 		input_vertices    = 1;
 		geometry_vertices = 4;
 		read_point_size   = true;
 		ptr_input_float   = Pointer(spv::StorageClassInput, float_type);
-		const auto runtime_type =
-		    builder.DecoratedType(spv::OpTypeStruct,
-		                          {{spv::OpMemberDecorate, {0u, spv::DecorationOffset, 20u}},
-		                           {spv::OpMemberDecorate, {1u, spv::DecorationOffset, 24u}},
-		                           {spv::OpDecorate, {spv::DecorationBlock}}},
-		                          float_type, float_type);
-		const auto runtime_data = AddInterface(spv::StorageClassUniform, runtime_type);
-		Decorate(runtime_data, spv::DecorationDescriptorSet, runtime_data_set);
-		Decorate(runtime_data, spv::DecorationBinding, 0u);
+		DeclareRuntimeData(runtime_data_set);
+		depth_transform = with_depth_transform;
 		DefineEntry(spv::ExecutionModelGeometry);
 
-		const auto ptr_uniform_float = Pointer(spv::StorageClassUniform, float_type);
 		const auto float_one         = Constant(float_type, std::bit_cast<uint32_t>(1.0f));
 		const auto float_zero        = Constant(float_type, 0u);
 		const auto position = Load(vec4_float_type, Access(ptr_input_vec4_float, gl_in, Int(0), Int(0)));
@@ -195,15 +212,15 @@ public:
 		const auto size     = Result(spv::OpSelect, float_type, Result(spv::OpFOrdLessThan, bool_type, read, float_one), float_one, read);
 		// Half the square in clip space: size / 2 pixels are size / viewport of the -1 to 1 range, times w.
 		const auto w      = Result(spv::OpCompositeExtract, float_type, position, 3u);
-		const auto width  = Load(float_type, Access(ptr_uniform_float, runtime_data, Int(0)));
-		const auto height = Load(float_type, Access(ptr_uniform_float, runtime_data, Int(1)));
+		const auto width  = Load(float_type, Access(ptr_uniform_float, runtime_data, Int(RuntimeViewportWidth)));
+		const auto height = Load(float_type, Access(ptr_uniform_float, runtime_data, Int(RuntimeViewportHeight)));
 		const auto half_x = Result(spv::OpFMul, float_type, Result(spv::OpFDiv, float_type, size, width), w);
 		const auto half_y = Result(spv::OpFMul, float_type, Result(spv::OpFDiv, float_type, size, height), w);
 		const auto left   = Result(spv::OpFNegate, float_type, half_x);
 		const auto top    = Result(spv::OpFNegate, float_type, half_y);
 		for (const auto& [x, y]: {std::pair {left, top}, std::pair {half_x, top}, std::pair {left, half_y}, std::pair {half_x, half_y}}) {
 			const auto offset = Result(spv::OpCompositeConstruct, vec4_float_type, x, y, float_zero, float_zero);
-			Store(Access(ptr_output_vec4_float, gl_out, Int(0)), Result(spv::OpFAdd, vec4_float_type, position, offset));
+			StorePosition(Result(spv::OpFAdd, vec4_float_type, position, offset));
 			for (uint32_t i = 0; i < parameters.size(); i++) {
 				Store(outputs[i], Load(vec4_float_type, Access(ptr_input_vec4_float, inputs[i], Int(0))));
 			}
@@ -288,6 +305,43 @@ private:
 		auto vertex_index    = Result(spv::OpSelect, int_type, edge_vertex[2], Int(2), Int(0));
 		corners.first_vertex = Result(spv::OpSelect, int_type, edge_vertex[1], Int(1), vertex_index);
 		return corners;
+	}
+
+	// The floats of spirv_to_dxil's runtime data (dxil_spirv_vertex_runtime_data and D3D12::VertexRuntimeData) the geometry
+	// shaders read: the viewport's size at bytes 20 and 24, the depth transform at 36 and 40. Before DefineEntry (an interface).
+	static constexpr uint32_t RuntimeViewportWidth  = 0;
+	static constexpr uint32_t RuntimeViewportHeight = 1;
+	static constexpr uint32_t RuntimeDepthScale     = 2;
+	static constexpr uint32_t RuntimeDepthOffset    = 3;
+	void DeclareRuntimeData(uint32_t set) {
+		const auto runtime_type =
+		    builder.DecoratedType(spv::OpTypeStruct,
+		                          {{spv::OpMemberDecorate, {RuntimeViewportWidth, spv::DecorationOffset, 20u}},
+		                           {spv::OpMemberDecorate, {RuntimeViewportHeight, spv::DecorationOffset, 24u}},
+		                           {spv::OpMemberDecorate, {RuntimeDepthScale, spv::DecorationOffset, 36u}},
+		                           {spv::OpMemberDecorate, {RuntimeDepthOffset, spv::DecorationOffset, 40u}},
+		                           {spv::OpDecorate, {spv::DecorationBlock}}},
+		                          float_type, float_type, float_type, float_type);
+		runtime_data = AddInterface(spv::StorageClassUniform, runtime_type);
+		Decorate(runtime_data, spv::DecorationDescriptorSet, set);
+		Decorate(runtime_data, spv::DecorationBinding, 0u);
+		ptr_uniform_float = Pointer(spv::StorageClassUniform, float_type);
+	}
+
+	// A geometry shader's position output; with the depth transform, z becomes z * scale + w * offset.
+	void StorePosition(uint32_t position) {
+		if (depth_transform) {
+			if (depth_scale == 0) {
+				depth_scale  = Load(float_type, Access(ptr_uniform_float, runtime_data, Int(RuntimeDepthScale)));
+				depth_offset = Load(float_type, Access(ptr_uniform_float, runtime_data, Int(RuntimeDepthOffset)));
+			}
+			const auto z = Result(spv::OpCompositeExtract, float_type, position, 2u);
+			const auto w = Result(spv::OpCompositeExtract, float_type, position, 3u);
+			const auto transformed = Result(spv::OpFAdd, float_type, Result(spv::OpFMul, float_type, z, depth_scale),
+			                                Result(spv::OpFMul, float_type, w, depth_offset));
+			position = Result(spv::OpCompositeInsert, vec4_float_type, transformed, position, 2u);
+		}
+		Store(Access(ptr_output_vec4_float, gl_out, Int(0)), position);
 	}
 
 	uint32_t Constant(uint32_t type, uint32_t value) {
@@ -439,6 +493,11 @@ private:
 	uint32_t                              geometry_vertices     = 4; // a geometry shader's output vertices
 	bool                                  read_primitive_id     = false;
 	bool                                  read_point_size       = false;
+	bool                                  depth_transform       = false;
+	uint32_t                              runtime_data          = 0;
+	uint32_t                              ptr_uniform_float     = 0;
+	uint32_t                              depth_scale           = 0;
+	uint32_t                              depth_offset          = 0;
 	uint32_t                              primitive_id          = 0;
 	uint32_t                              point_size            = 0;
 	uint32_t                              void_type             = 0;
@@ -506,24 +565,34 @@ RectListShaders BuildRectListShaders(std::span<const RectListParameter> paramete
 }
 
 std::vector<uint32_t> BuildRectListGeometryShader(std::span<const RectListParameter> parameters,
-                                                  uint32_t                           param_export_mask) {
+                                                  uint32_t param_export_mask, uint32_t depth_runtime_set) {
 	const auto      exported = ExportedParameters(parameters, param_export_mask);
 	RectListEmitter geometry(exported, spv::ExecutionModelGeometry);
+	geometry.UseDepthTransform(depth_runtime_set);
 	return geometry.EmitGeometry();
 }
 
 std::vector<uint32_t> BuildLastVertexFirstGeometryShader(std::span<const RectListParameter> parameters, uint32_t param_export_mask,
-                                                         bool strip) {
+                                                         bool strip, uint32_t depth_runtime_set) {
 	const auto      exported = ExportedParameters(parameters, param_export_mask);
 	RectListEmitter geometry(exported, spv::ExecutionModelGeometry);
+	geometry.UseDepthTransform(depth_runtime_set);
 	return geometry.EmitLastVertexFirst(strip);
 }
 
 std::vector<uint32_t> BuildPointSquareGeometryShader(std::span<const RectListParameter> parameters, uint32_t param_export_mask,
-                                                     uint32_t runtime_data_set) {
+                                                     uint32_t runtime_data_set, bool depth_transform) {
 	const auto      exported = ExportedParameters(parameters, param_export_mask);
 	RectListEmitter geometry(exported, spv::ExecutionModelGeometry);
-	return geometry.EmitPointSquares(runtime_data_set);
+	return geometry.EmitPointSquares(runtime_data_set, depth_transform);
+}
+
+std::vector<uint32_t> BuildPassThroughGeometryShader(std::span<const RectListParameter> parameters, uint32_t param_export_mask,
+                                                     uint32_t depth_runtime_set) {
+	const auto      exported = ExportedParameters(parameters, param_export_mask);
+	RectListEmitter geometry(exported, spv::ExecutionModelGeometry);
+	geometry.UseDepthTransform(depth_runtime_set);
+	return geometry.EmitPassThrough();
 }
 
 } // namespace Libs::Graphics
