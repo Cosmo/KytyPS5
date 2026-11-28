@@ -200,7 +200,9 @@ void RenderContext::DumpFrameIfRequested(uint32_t max_wait_ms) {
 }
 
 void RenderContext::RunGarbageCollector() {
-	DumpFrameIfRequested(3000); // (a request that no flip has taken for 3 seconds)
+	// A request that no flip took for 3 seconds, or a frame that hasn't ended 3 seconds after it began; with frame_dump_snapshots a frame reads
+	// its target back after every draw and takes seconds, so then 2 minutes.
+	DumpFrameIfRequested(Config::FrameDumpSnapshots() ? 120000 : 3000);
 	if (m_fault_process_pending) {
 		m_fault_process_pending = false;
 		m_buffer_cache.ProcessFaultBuffer();
