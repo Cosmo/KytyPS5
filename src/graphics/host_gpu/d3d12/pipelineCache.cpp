@@ -523,14 +523,22 @@ std::size_t PipelineCache::GraphicsKeyHash::operator()(const GraphicsKey& key) c
 }
 
 std::string PipelineCache::CacheSignature() const {
+	// Kept across builds of the app, as upstream's (d58aefde4): the translations are keyed by their SPIR-V and the translator's
+	// signature, and a pipeline's name holds its shaders' and root signature's hashes, so a build that translates or binds
+	// differently looks up other entries. The number goes up when the file's layout changes.
+	return fmt::format("KytyD3D12PC4:{}\n", m_compiler.CacheSignature());
 }
 
 // The cache file holds a u64 count of its pipelines, a u64 size and the saved translations
 // (DxilCompiler), then the serialized pipeline library.
 void PipelineCache::InitializeDiskCache() {
+	m_cache_file = PipelineCacheFile("D3D12 pipeline cache", ".d3d12.bin", PipelineCacheFile::Builds::Any);
 	if (!m_cache_file.Enabled()) {
 		return;
 	}
+	// This driver removes the device in CreatePipelineLibrary. Read its pipeline records directly
+	// from the cache payload so we don't keep another copy of the whole record section.
+	const bool use_records = std::string_view(m_graphics.DeviceName()).starts_with("SraKmd");
 	const auto payload = m_cache_file.Load(CacheSignature());
 	if (!payload.empty()) {
 		uint64_t         pipelines    = 0;
@@ -546,11 +554,22 @@ void PipelineCache::InitializeDiskCache() {
 			m_cache_file.Log("invalidating the saved data (malformed)");
 		} else {
 			const auto library = rest.subspan(translations);
+			if (use_records) {
+				if (!library.empty() && ParseRecords(library)) {
+					m_cache_file.Log("{} pipeline descriptions", m_file_records.size());
+				}
+				m_saved_pipelines = m_file_records.size();
+			} else {
+				m_library_data.assign(library.begin(), library.end());
+				m_saved_pipelines = pipelines;
+			}
+			m_file_pipelines = pipelines;
 			m_cache_file.Log("loaded {} bytes of translated shaders ({} pipelines)", translations,
 			                 pipelines);
 		}
 	}
 
+	if (use_records) {
 		m_cache_file.Log("pipeline library off (this driver removes the device with one)");
 		return;
 	}
@@ -580,8 +599,45 @@ void PipelineCache::InitializeDiskCache() {
 }
 
 void PipelineCache::Save() {
+	// Draws and dispatches look their pipelines up under m_mutex: only the payload is made under it,
+	// and the file is written after, so frames don't wait for the disk (as upstream's 1b7ea3680,
+	// which writes on its store thread). Saves never overlap (ScheduleSave, the destructor).
+	std::vector<uint8_t> payload;
+	std::string          signature;
+	uint64_t             pipelines = 0;
+	uint64_t             changes   = 0;
+	{
+		Common::LockGuard lock(m_mutex);
+		changes = m_changes.load();
+		if (!m_cache_file.Enabled() || changes == m_saved_changes) {
+			return;
 		}
+		const auto     translations = m_compiler.SaveCache();
+		const uint64_t size         = translations.size();
+		// The pipelines the file had, and those made since without it.
+		pipelines = m_file_pipelines + m_compute_pipelines.size() + m_graphics_pipelines.size() - m_cached_pipelines;
+		payload.resize(sizeof(pipelines) + sizeof(size));
+		std::memcpy(payload.data() + sizeof(pipelines), &size, sizeof(size));
+		payload.insert(payload.end(), translations.begin(), translations.end());
+		if (m_library != nullptr) {
+			const auto offset       = payload.size();
+			const auto library_size = m_library->GetSerializedSize();
+			payload.resize(offset + library_size);
+			if (FAILED(m_library->Serialize(payload.data() + offset, library_size))) {
+				m_cache_file.Log("failed to serialize the pipeline library");
+				payload.resize(offset);
+			}
+		} else {
+			pipelines = AppendRecords(payload); // the pipelines' descriptions instead
+			std::memcpy(payload.data(), &pipelines, sizeof(pipelines));
+		}
+		m_cache_file.Log("saving {} bytes of translated shaders and {} pipelines ({} were loaded)",
+		                 translations.size(), m_compute_pipelines.size() + m_graphics_pipelines.size(),
+		                 m_loaded_pipelines);
+		signature = std::string(CacheSignature());
 	}
+	if (m_cache_file.Save(signature, payload)) {
+		Common::LockGuard lock(m_mutex);
 		m_saved_changes   = changes;
 		m_saved_pipelines = pipelines;
 	}
@@ -590,10 +646,29 @@ void PipelineCache::Save() {
 void PipelineCache::SaveWhenIdle() {
 	// Pipelines are compiled in bursts (a game's start, new areas): the save follows one, in the
 	// background. Frames don't wait for it; only a new pipeline meanwhile would.
-	if (changes == 0 || changes == m_saved_changes || m_saving ||
+	ScheduleSave(SAVE_IDLE_MS, SAVE_EVERY_MS);
+}
+
+// Saves in the background once nothing new has come for `idle_ms`, or `every_ms` after the last save: a game can compile for minutes
+// without a pause (a start of hundreds of pipelines), presenting next to no frames, and the app can end without closing. Called at each
+// present (SaveWhenIdle) and after each new pipeline (LoadOrCreate).
+void PipelineCache::ScheduleSave(uint64_t idle_ms, uint64_t every_ms) {
+	std::unique_lock schedule(m_save_schedule_mutex, std::try_to_lock);
+	if (!schedule.owns_lock()) {
 		return;
 	}
+	const auto     changes = m_changes.load();
+	const uint64_t now     = GetTickCount64();
+	if (m_last_save_ms == 0) {
+		m_last_save_ms = now;
+	}
+	if (changes == 0 || changes == m_saved_changes || m_saving ||
+	    (now - m_last_change_ms.load() < idle_ms && now - m_last_save_ms < every_ms)) {
+		return;
+	}
+	m_last_save_ms = now;
 	if (m_save_thread.joinable()) {
+		m_save_thread.join(); // finished: m_saving is false
 	}
 	m_saving      = true;
 	m_save_thread = std::thread([this] {
@@ -674,6 +749,21 @@ ID3D12PipelineState* PipelineCache::LoadOrCreate(const std::wstring&            
 		m_last_change_ms = GetTickCount64();
 		m_changes++;
 	}
+	ScheduleSave(UINT64_MAX, SAVE_EVERY_MS); // a long compile presents no frames (ScheduleSave)
+		m_root_blob_of[created] = hash; // (pipeline names hold it: RootBlobHash)
+		if (m_library == nullptr && m_cache_file.Enabled()) {
+			m_blobs.try_emplace(hash, blob.begin(), blob.end());
+		}
+uint64_t PipelineCache::RootNameHash(const RootLayout& layout, ID3D12RootSignature* root) {
+	auto            hash = static_cast<uint64_t>(RootLayoutHash {}(layout));
+	std::lock_guard lock(m_record_mutex);
+	if (const auto found = m_root_blob_of.find(root); found != m_root_blob_of.end()) {
+		hash ^= found->second + 0x9e3779b97f4a7c15ull + (hash << 6u) + (hash >> 2u);
+	}
+	return hash;
+}
+
+	if (m_library != nullptr || !m_cache_file.Enabled()) {
 	return pipeline;
 }
 
@@ -887,6 +977,7 @@ PipelineCache::Pipeline& PipelineCache::GetComputePipeline(const ShaderComputeIn
 	stream.root.value = pipeline->root_signature;
 	stream.cs.value   = Bytecode(shader.dxil);
 	PipelineName name;
+	name.Add(RootNameHash(pipeline->layout, pipeline->root_signature));
 	name.Add(stream.cs.value);
 	const auto loaded_before = m_loaded_pipelines;
 	pipeline->pipeline = LoadOrCreate(name.Get(L'C'), {sizeof(stream), &stream}, {&shader.dxil});
@@ -921,6 +1012,7 @@ PipelineCache::Pipeline& PipelineCache::GetMeshComputePipeline(const ShaderVerte
 	stream.root.value = pipeline->root_signature;
 	stream.cs.value   = Bytecode(shader.dxil);
 	PipelineName name;
+	name.Add(RootNameHash(pipeline->layout, pipeline->root_signature));
 	name.Add(stream.cs.value);
 	const auto loaded_before = m_loaded_pipelines;
 	pipeline->pipeline = LoadOrCreate(name.Get(L'C'), {sizeof(stream), &stream}, {&shader.dxil});
@@ -929,6 +1021,7 @@ PipelineCache::Pipeline& PipelineCache::GetMeshComputePipeline(const ShaderVerte
 	return *found->second;
 }
 
+	name.Add(RootNameHash(pipeline->layout, pipeline->root_signature));
 // Debugging (shader_override in kyty-uwp.json): the file <size>.<stage>.dxil of the folder, when there is one, replaces `shader`; <size> is the size in
 // bytes of the pipeline's pixel program's SPIR-V. True when it did.
 static bool OverrideShader(const D3D12::DxilCompiler& compiler, const std::filesystem::path& folder, size_t size, const char* stage,
@@ -1101,6 +1194,7 @@ PipelineCache::CreateGraphicsPipeline(const GraphicsKey& key, const ShaderVertex
 		}
 	}
 
+	const auto root_layout_hash = RootNameHash(pipeline->layout, pipeline->root_signature);
 	if (native_mesh) {
 		MeshPipelineStream stream {};
 		stream.root.value = pipeline->root_signature;

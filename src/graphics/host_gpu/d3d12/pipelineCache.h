@@ -100,6 +100,8 @@ public:
 	// run starts from (the D3D12 counterpart of the Vulkan pipeline cache), when there are new ones.
 	void Save();
 	// Called every frame: saves, in the background, once no new pipeline was compiled for a few
+	// seconds (or a minute after the last save while they keep coming), so the file is current even
+	// when the app isn't closed properly (on the Xbox, it may be ended any time).
 	void SaveWhenIdle();
 
 	// A guest compute program translated to DXIL.
@@ -207,6 +209,9 @@ private:
 	void                 InitializeDiskCache();
 	[[nodiscard]] std::string CacheSignature() const;
 
+	// What a pipeline's name holds of its root signature: the layout and the serialized blob, so that a build that lays out or
+	// serializes it differently looks up other pipelines in a cache kept across builds.
+	[[nodiscard]] uint64_t RootNameHash(const RootLayout& layout, ID3D12RootSignature* root);
 	GraphicContext&                                                     m_graphics;
 	D3D12::ComPtr<ID3D12Device2>                                        m_device;
 	bool                                                                m_alpha_blend_factor = false;
@@ -233,8 +238,14 @@ private:
 	std::atomic_uint64_t                  m_changes {0};
 	std::atomic_uint64_t                  m_last_change_ms {0};
 	std::atomic_uint64_t                  m_saved_changes {0};
+	// The save ScheduleSave started, in the background, and when it started.
+	static constexpr uint64_t             SAVE_IDLE_MS  = 5000;
+	static constexpr uint64_t             SAVE_EVERY_MS = 60000;
+	void                                  ScheduleSave(uint64_t idle_ms, uint64_t every_ms);
 	std::thread                           m_save_thread;
 	std::atomic_bool                      m_saving {false};
+	std::mutex                            m_save_schedule_mutex;
+	uint64_t                              m_last_save_ms = 0; // under m_save_schedule_mutex
 	mutable Common::Mutex                 m_mutex;
 	// GetStatistics' last numbers, for while m_mutex is held.
 	mutable std::mutex                    m_statistics_mutex;
