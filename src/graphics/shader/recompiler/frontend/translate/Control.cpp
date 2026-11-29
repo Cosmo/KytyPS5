@@ -326,8 +326,11 @@ void Translator::S_WQM(const Decoder::Instruction& inst, bool wide) {
 	// wave_ops_without_helper_lanes), without the helper lanes WQM adds, as the first EXEC words and every ballot are. The helper
 	// lanes still run: the per-lane EXEC comes from all of WQM's lanes. (With their bits in the words, a loop that ends when its EXEC
 	// words are empty, a waterfall loop, never ends: no ballot clears them. A GPU hang on the Xbox.)
+	// Only the 64-bit form: there the per-lane EXEC is kept apart from the words. The 32-bit form's EXEC_LO writes take the
+	// per-lane EXEC from the words, so without the helper bits the helper lanes would stop and derivatives along triangle
+	// edges come out wrong.
 	auto words = result;
-	if (program.stage == ShaderType::Pixel && GetHostShaderFeatures().wave_ops_without_helper_lanes) {
+	if (wide && program.stage == ShaderType::Pixel && GetHostShaderFeatures().wave_ops_without_helper_lanes) {
 		const auto live_mask = ir.Emit(IR::ValueOpcode::LiveMask);
 		const auto lanes     = ExtractU64(result);
 		words = ir.ConstructU64(ir.BitwiseAnd(lanes[0], ir.CompositeExtract(live_mask, 0)),
