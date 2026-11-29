@@ -1,4 +1,5 @@
 #include "common/assert.h"
+#include "graphics/shader/recompiler/HostShaderFeatures.h"
 #include "graphics/shader/recompiler/frontend/translate/Translator.h"
 
 #include <vector>
@@ -321,8 +322,22 @@ void Translator::S_WQM(const Decoder::Instruction& inst, bool wide) {
 		source = ir.ConstructU64(ReadU32(inst.src0), IR::U32(IR::Value(0u)));
 	}
 	const auto result = IR::U64(ir.Emit(IR::ValueOpcode::WqmU64, {source}));
+	// The words the program reads: where a pixel shader's wave operations leave out its helper lanes (HostShaderFeatures::
+	// wave_ops_without_helper_lanes), without the helper lanes WQM adds, as the first EXEC words and every ballot are. The helper
+	// lanes still run: the per-lane EXEC comes from all of WQM's lanes. (With their bits in the words, a loop that ends when its EXEC
+	// words are empty, a waterfall loop, never ends: no ballot clears them. A GPU hang on the Xbox.)
+	// Only the 64-bit form: there the per-lane EXEC is kept apart from the words. The 32-bit form's EXEC_LO writes take the
+	// per-lane EXEC from the words, so without the helper bits the helper lanes would stop and derivatives along triangle
+	// edges come out wrong.
+	auto words = result;
+	if (wide && program.stage == ShaderType::Pixel && GetHostShaderFeatures().wave_ops_without_helper_lanes) {
+		const auto live_mask = ir.Emit(IR::ValueOpcode::LiveMask);
+		const auto lanes     = ExtractU64(result);
+		words = ir.ConstructU64(ir.BitwiseAnd(lanes[0], ir.CompositeExtract(live_mask, 0)),
+		                        ir.BitwiseAnd(lanes[1], ir.CompositeExtract(live_mask, 1)));
+	}
 	if (!wide) {
-		const auto low = ir.CompositeExtract(result, 0);
+		const auto low = ir.CompositeExtract(words, 0);
 		const bool destination_is_mask = IsExecOrVcc(inst.dst);
 		const bool destination_is_exec = inst.dst.kind == Decoder::OperandKind::ExecLo ||
 		                                 inst.dst.kind == Decoder::OperandKind::ExecHi;
@@ -370,7 +385,7 @@ void Translator::S_WQM(const Decoder::Instruction& inst, bool wide) {
 				ir.SetVcc(live);
 			}
 		}
-		ir.SetScc(ir.INotEqual(low, IR::U32(IR::Value(0u))));
+		ir.SetScc(ir.INotEqual(ir.CompositeExtract(result, 0), IR::U32(IR::Value(0u))));
 		return;
 	}
 
@@ -378,7 +393,7 @@ void Translator::S_WQM(const Decoder::Instruction& inst, bool wide) {
 	// from the scalar mask: reconstructing an entry-true predicate from a ballot
 	// otherwise introduces a spurious dependency into every vector write.
 	const auto live = ir.LogicalOr(retained_live, ThreadBit(ExtractU64(result)));
-	WriteOperand(DestinationOperand(inst), result);
+	WriteOperand(DestinationOperand(inst), words);
 	if (inst.dst.kind == Decoder::OperandKind::ExecLo) {
 		ir.SetExec(live);
 	} else if (inst.dst.kind == Decoder::OperandKind::VccLo) {
