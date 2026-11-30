@@ -793,6 +793,45 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 		index_binding   = PrepareIndexBuffer(buffer, indices);
 	}
 
+	// D3D12 has no feedback loops. A depth target the pixel stage samples while the draw writes neither depth nor stencil (nor clears
+	// them) is bound read-only, so it can be a depth-read target and a shader resource at once. A depth target the draw samples and
+	// writes reads a copy taken now, before the targets are bound: the image as it was before the draw, while the target stays
+	// writable (bound read-only, the draw lost its depth and stencil writes). A color target the draw samples is read directly, as
+	// upstream's renderer reads it in the general layout: a copy of it for every such draw took a game ~55 full-screen copies a frame
+	// at 4K on the Series X, 60 -> 45 fps, and reading it directly showed no difference there. (The reused pixel bindings are the last
+	// pixel shader's when this draw has none.)
+	const bool read_only_depth = state.ps_active && !m_targets.depth.AttachmentWriteAspects() &&
+	                             SamplesDepthTarget(m_targets.depth, bindings.pixel);
+	m_read_only_depth = read_only_depth ? m_targets.depth.image_id : ImageId {};
+	m_snapshots.clear();
+	for (auto* prepared: stages) {
+		for (const auto& binding: prepared->images) {
+			if (!binding.image_id || binding.desc.type != TextureCache::BindingType::Texture) {
+				continue;
+			}
+			const auto& sampled  = binding.desc.view_info;
+			const auto  overlaps = [&](const ImageViewInfo& target) {
+				return ImageRangeOverlaps(sampled.base_level, sampled.level_count, target.base_level, target.level_count) &&
+				       ImageRangeOverlaps(sampled.base_layer, sampled.layer_count, target.base_layer, target.layer_count);
+			};
+			const bool rendered = !read_only_depth && binding.image_id == m_targets.depth.image_id &&
+			                      overlaps(m_targets.depth.desc.view_info);
+			if (!rendered) {
+				continue;
+			}
+			auto& image = m_context.GetTextureCache().GetImage(binding.image_id);
+			// (The copy is a 2D texture or array: Image::UseCopy.)
+			if (image.backing.image_type == vk::ImageType::e3D ||
+			    !(sampled.type == vk::ImageViewType::e2D ||
+			      (image.backing.samples == 1 && (sampled.type == vk::ImageViewType::e2DArray || sampled.type == vk::ImageViewType::eCube)))) {
+				static std::atomic_bool warned = false;
+				WarnOnce(warned, "a draw samples a target it renders to through a kind of view that has no copy; it reads the target itself");
+				continue;
+			}
+			for (const auto view: binding.mip_views.empty() ? std::span {&binding.image_view, 1} : std::span {binding.mip_views}) {
+				image.UseSnapshot(buffer, view, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+			}
+			m_snapshots.push_back(&binding);
 		}
 	}
 
