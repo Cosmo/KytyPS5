@@ -17,6 +17,9 @@ namespace Thread {
 
 void SleepMicro(uint32_t micros);
 void SleepNano(uint64_t nanos);
+// How late a sleep can wake where the host's timer runs on whole ticks of half a millisecond or more (1 ms on the Xbox): the tick.
+// 0 where sleeps wake on time (a PC's high-resolution timers, other systems).
+uint64_t CoarseTimerTickNs();
 bool IsMainThread();
 // Unique per thread; never reused by another thread.
 int GetThreadIdUnique();

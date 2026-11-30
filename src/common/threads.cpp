@@ -222,6 +222,29 @@ void Thread::SleepNano(uint64_t nanos) {
 #endif
 }
 
+uint64_t Thread::CoarseTimerTickNs() {
+#if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
+	// Measured once: sleeps of 0.1 ms one after the other. The first one ends on a tick, so where the timer runs on ticks the
+	// others each last a whole tick; a high-resolution timer ends them after a fraction of that.
+	static const uint64_t tick = [] {
+		constexpr int SAMPLES = 5;
+		uint64_t      took[SAMPLES] {};
+		SleepHighResolution100ns(1000);
+		for (auto& t: took) {
+			const auto start = std::chrono::steady_clock::now();
+			SleepHighResolution100ns(1000);
+			t = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
+		}
+		std::sort(std::begin(took), std::end(took));
+		const uint64_t median = took[SAMPLES / 2];
+		return median >= 500000 ? std::min<uint64_t>(median, 2000000) : 0;
+	}();
+	return tick;
+#else
+	return 0;
+#endif
+}
+
 bool Thread::IsMainThread() {
 	return g_main_thread == std::this_thread::get_id();
 }
