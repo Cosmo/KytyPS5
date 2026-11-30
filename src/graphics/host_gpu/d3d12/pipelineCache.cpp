@@ -511,6 +511,7 @@ std::size_t PipelineCache::RootLayoutHash::operator()(const RootLayout& layout) 
 bool PipelineCache::GraphicsKey::operator==(const GraphicsKey& other) const {
 	return state == other.state && depth_stencil == other.depth_stencil &&
 	       depth_bias == other.depth_bias && depth_bias_clamp == other.depth_bias_clamp &&
+	       slope_scaled == other.slope_scaled && strip_cut == other.strip_cut && depth_in_shader == other.depth_in_shader;
 }
 
 std::size_t PipelineCache::GraphicsKeyHash::operator()(const GraphicsKey& key) const {
@@ -527,6 +528,7 @@ std::size_t PipelineCache::GraphicsKeyHash::operator()(const GraphicsKey& key) c
 	Mix(hash, std::hash<float> {}(key.depth_bias_clamp));
 	Mix(hash, std::hash<float> {}(key.slope_scaled));
 	Mix(hash, key.strip_cut);
+	Mix(hash, key.depth_in_shader ? 1u : 0u);
 	return hash;
 }
 
@@ -1218,11 +1220,15 @@ static bool UsesBallot(std::span<const uint32_t> spirv) {
 }
 
 const PipelineCache::LinkedPrograms& PipelineCache::Link(const GraphicsPrograms& programs,
+                                                         GeometryStage geometry_stage, bool depth_in_shader,
+                                                         bool                         sample_rate_shading,
                                                          bool                         clip_halfz,
                                                          const ShaderVertexInputInfo& vertex_info,
 	const auto& vertex = programs.vertex[0];
 	const auto& pixel  = programs.pixel;
 	const bool  ps     = ps_input_info != nullptr;
+	auto [found, inserted] = m_linked.try_emplace(
+	    LinkKey {vertex.id, ps ? pixel.id : 0, geometry_stage, sample_rate_shading, clip_halfz, depth_in_shader});
 	if (!inserted) {
 		return found->second;
 	}
@@ -1240,6 +1246,12 @@ const PipelineCache::LinkedPrograms& PipelineCache::Link(const GraphicsPrograms&
 		const auto parameters = ps_input_info != nullptr
 		                            ? RectListParameters(*ps_input_info, ps_input_info->stage.module->info)
 		                            : std::vector<RectListParameter> {};
+		const auto depth_set   = depth_in_shader ? D3D12::RuntimeDataSpace : NoDepthTransform;
+			case GeometryStage::RectList: geometry = BuildRectListGeometryShader(parameters, export_mask, depth_set); break;
+				geometry = BuildLastVertexFirstGeometryShader(parameters, export_mask, geometry_stage == GeometryStage::LastVertexFirstStrip,
+				                                              depth_set);
+				geometry = BuildPointSquareGeometryShader(parameters, export_mask, D3D12::RuntimeDataSpace, depth_in_shader);
+			case GeometryStage::PassThrough: geometry = BuildPassThroughGeometryShader(parameters, export_mask, depth_set); break;
 		stages.push_back({geometry, Kind::Geometry});
 	}
 	if (ps) {
@@ -1277,8 +1289,29 @@ PipelineCache::CreateGraphicsPipeline(const GraphicsKey& key, const ShaderVertex
 	const bool  native_mesh = mesh && !emulated;
 	// Mesh programs expand rect lists themselves. (A tessellated draw's topology is a patch list too.)
 	const bool  rect_list = !mesh && role == TessRole::None && params.topology == vk::PrimitiveTopology::ePatchList;
+	// A depth range the viewport cannot hold (key.depth_in_shader): the draw's geometry shader, or one that passes its triangles on,
+	// applies it, and depth is clamped instead of clipped (the guest clamps to its 0 to 1; clipping at the host's 0 to 1 would cut what
+	// the guest keeps, so beyond the far plane is drawn at it). Stages a geometry shader cannot take keep the clamped range.
+	bool depth_in_shader = false;
+	if (key.depth_in_shader) {
+		if (geometry_stage == GeometryStage::None && plain_stages) {
+			geometry_stage = GeometryStage::PassThrough;
+		}
+		depth_in_shader = geometry_stage == GeometryStage::RectList || geometry_stage == GeometryStage::LastVertexFirst ||
+		                  geometry_stage == GeometryStage::LastVertexFirstStrip || geometry_stage == GeometryStage::PassThrough;
+		if (depth_in_shader) {
+			static std::atomic_bool noted = false;
+			WarnOnce(noted, "a viewport depth range outside [0, 1]: a geometry shader applies it");
+		} else {
+			static std::atomic_bool warned = false;
+			WarnOnce(warned, "a viewport depth range outside [0, 1] is clamped for this draw's stages");
+		}
+	}
+	const auto& linked = Link(programs, geometry_stage, depth_in_shader, params.sample_shading_enable, params.negative_one_to_one,
+	                          vs_input_info, ps_input_info);
 	auto pipeline             = std::make_unique<Pipeline>();
 	pipeline->layout.graphics = true;
+	pipeline->depth_in_shader = depth_in_shader;
 	const char* vertex_name = mesh ? "ms" : role == TessRole::Capture ? "ls" : role == TessRole::Domain ? "ds" : "vs";
 	NameNewPipeline(*pipeline, ps_input_info != nullptr
 	                               ? fmt::format("{} {:x} ps {:x}", vertex_name, programs.vertex[0].id, programs.pixel.id)
@@ -1386,6 +1419,9 @@ PipelineCache::CreateGraphicsPipeline(const GraphicsKey& key, const ShaderVertex
 	stream.gs.value   = Bytecode(linked.geometry);
 	stream.ps.value   = Bytecode(linked.pixel);
 	SetOutputState(stream, key);
+	if (depth_in_shader) {
+		stream.rasterizer.value.DepthClipEnable = FALSE;
+	}
 	stream.input_layout.value = {elements.data(), static_cast<UINT>(elements.size())};
 	stream.strip_cut.value    = static_cast<D3D12_INDEX_BUFFER_STRIP_CUT_VALUE>(key.strip_cut);
 	// An emulated mesh program's draw takes the primitives it outputs (RecordEmulatedMeshDraw), not the guest's input topology.
@@ -1470,6 +1506,7 @@ void PipelineCache::SetOutputState(Stream& stream, const GraphicsKey& key) const
 	}
 }
 
+                                                            uint32_t strip_cut, FacePass faces, bool depth_in_shader) {
 	KYTY_PROFILER_BLOCK("PipelineCache::GetGraphicsPipeline");
 	const auto  vertex_info   = state.VertexStages();
 	const auto* ps_input_info = state.ps_active ? &state.ps_input_info : nullptr;
@@ -1487,6 +1524,9 @@ void PipelineCache::SetOutputState(Stream& stream, const GraphicsKey& key) const
 	}
 	GraphicsKey key;
 	                                    ps_input_info, state.topology, state.primitive_restart_enable, vertex_ids, programs.pixel.id);
+	key.depth_stencil   = DepthStencilDesc(depth, key.state.rendering);
+	key.strip_cut       = strip_cut;
+	key.depth_in_shader = depth_in_shader;
 	if (faces != FacePass::Guest) {
 		key.state.static_params.cull_front = faces == FacePass::Back;
 		key.state.static_params.cull_back  = faces == FacePass::Front;

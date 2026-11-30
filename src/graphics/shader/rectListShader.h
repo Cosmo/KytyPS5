@@ -32,9 +32,21 @@ std::vector<RectListParameter> RectListParameters(
 RectListShaders BuildRectListShaders(std::span<const RectListParameter> parameters,
                                      uint32_t                           param_export_mask);
 
+// The geometry shaders below take `depth_runtime_set`: unless it is NoDepthTransform, each position they emit gets
+// z * scale + w * offset as its z, the floats at bytes 36 and 40 of spirv_to_dxil's runtime data (binding 0 of that descriptor set).
+// That is the guest's viewport depth range where the host's viewport cannot hold it (D3D12 viewports are within 0 to 1).
+inline constexpr uint32_t NoDepthTransform = ~0u;
+
 // A geometry shader expanding each rect-list triangle into the same quad the tessellation
 // shaders produce, for hosts that draw rect lists with geometry shaders.
 std::vector<uint32_t> BuildRectListGeometryShader(std::span<const RectListParameter> parameters,
+                                                  uint32_t param_export_mask, uint32_t depth_runtime_set = NoDepthTransform);
+                                                         bool strip, uint32_t depth_runtime_set = NoDepthTransform);
+                                                     uint32_t runtime_data_set, bool depth_transform = false);
+// A geometry shader that passes each triangle on as it is (its vertices in order, so the first vertex stays the provoking one), for
+// the depth transform alone.
+std::vector<uint32_t> BuildPassThroughGeometryShader(std::span<const RectListParameter> parameters, uint32_t param_export_mask,
+                                                     uint32_t depth_runtime_set);
 
 } // namespace Libs::Graphics
 

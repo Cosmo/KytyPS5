@@ -176,6 +176,8 @@ DxilCompiler::~DxilCompiler() {
 	}
 }
 
+// spirv_to_dxil's fields, then ours (the depth range of rectListShader.h)
+static_assert(offsetof(VertexRuntimeData, depth_scale) == sizeof(dxil_spirv_vertex_runtime_data));
 static_assert(offsetof(VertexRuntimeData, yz_flip_mask) ==
               offsetof(dxil_spirv_vertex_runtime_data, yz_flip_mask));
 static_assert(offsetof(VertexRuntimeData, depth_bias) ==

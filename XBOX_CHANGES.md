@@ -110,3 +110,4 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | D3D12: stencil values per face | Triangle draws whose faces differ in stencil reference or masks are drawn once per face, as the Xbox has one set for both | none | No test recorded |
 | D3D12: draws that sample what they render to | D3D12 has no feedback loops: a depth target a draw samples is read from a copy made right before the draw; color targets are read directly | `renderer/image/image.h` | Series X: a game at 4K 45 -> 60 fps, pictures the same |
 | D3D12: viewports with different Y directions | Each viewport of a draw gets its own Y flip (spirv_to_dxil patch) | none | No test recorded |
+| D3D12: viewport depth ranges outside 0 to 1 | D3D12 viewports hold 0 to 1 only: such a draw applies its range in a geometry shader, with depth clamped instead of clipped | `shader/rectListShader.*` | Series X: a game's missing shadows are back |

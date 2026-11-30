@@ -142,6 +142,8 @@ public:
 		RootLayout           layout;
 		ID3D12RootSignature* root_signature = nullptr;
 		ID3D12PipelineState* pipeline       = nullptr;
+		// Its geometry shader applies the depth range (GetGraphicsPipeline's `depth_in_shader`): the viewports keep 0 to 1.
+		bool depth_in_shader = false;
 		// For the GPU trace: a device removal report names the pipeline the GPU stopped in and
 		// saves its shaders.
 		D3D12::TracedPipeline trace;
@@ -162,6 +164,10 @@ public:
 	enum class FacePass : uint8_t { Guest, Front, Back };
 	// The draw state's pipeline with the depth state `depth` (the state's own, or its back faces' values); `strip_cut` is the
 	// index that restarts strips (a D3D12_INDEX_BUFFER_STRIP_CUT_VALUE).
+	// `depth_in_shader`: the draw's viewport depth range leaves 0 to 1 (renderCommands.cpp, DepthRangeInShader): where a geometry
+	// shader can take the draw's stages, the pipeline applies the range in it and clamps depth instead of clipping it
+	// (Pipeline::depth_in_shader).
+	                              uint32_t strip_cut, FacePass faces = FacePass::Guest, bool depth_in_shader = false);
 	// A tessellated draw (ShaderRecompiler::IR::TessEmulation): the capture draw's pipeline (the LS as its vertex stage, points, no
 	// targets) and the hull pass's (the HS as a compute shader). Its domain draw's is GetGraphicsPipeline's, the TES its vertex stage.
 	Pipeline& GetTessCapturePipeline(CommandBuffer& command, const DrawRenderState& state);
@@ -201,6 +207,7 @@ private:
 		float                    depth_bias_clamp = 0.0f;
 		float                    slope_scaled     = 0.0f;
 		uint32_t                 strip_cut        = 0;
+		bool                     depth_in_shader  = false;
 
 		bool operator==(const GraphicsKey& other) const;
 	};
@@ -218,8 +225,15 @@ private:
 		bool              overridden = false; // a stage was replaced by a file of the shader_override folder
 		bool              watched    = false; // the GPU watchdog counts its finished draws
 	};
+	// (the guest's last provoking vertex), points as squares (the guest's point sizes), or triangles as they are (for the depth
+	// range alone).
+	enum class GeometryStage : uint8_t { None, RectList, LastVertexFirst, LastVertexFirstStrip, PointSquares, PassThrough };
+	// Vertex and pixel program ids, geometry stage, sample-rate shading, OpenGL clip-space depth, the depth range in the geometry
+	// shader.
+	using LinkKey = std::tuple<uint64_t, uint64_t, GeometryStage, bool, bool, bool>;
 
 	const Shader*         Translate(const CompiledProgram& program, ShaderType stage);
+	const LinkedPrograms& Link(const GraphicsPrograms& programs, GeometryStage geometry_stage, bool depth_in_shader,
 	                           bool sample_rate_shading, bool clip_halfz,
 	                           const ShaderVertexInputInfo& vertex_info,
 	                           const ShaderPixelInputInfo*  ps_input_info);
