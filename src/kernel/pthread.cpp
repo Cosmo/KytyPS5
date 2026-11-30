@@ -513,8 +513,17 @@ static void SchedulerBackoffOnce() {
 static void SleepNanoInSlices(uint64_t nanoseconds) {
 	constexpr uint64_t slice_nanos = static_cast<uint64_t>(SIGNAL_APC_POLL_MICROS) * 1000ull;
 	const auto         start       = Common::SteadyNs();
-	for (uint64_t slept = 0; slept < nanoseconds; slept = Common::SteadyNs() - start) {
-		Common::Thread::SleepNano(std::min(nanoseconds - slept, slice_nanos));
+	// Where the host's timer runs on whole ticks (1 ms on the Xbox), a sleep wakes on the tick after its end: a 5 ms sleep took 6, and
+	// a game whose audio thread sleeps 5 ms per 5.33 ms block (then waits in the audio output) fed its audio 11% too slowly and it
+	// stuttered. A sleep of two ticks or more now leaves its last tick to the timer's caller: it yields until the end. Shorter
+	// sleeps (polling loops) stay as they are.
+	const uint64_t tick       = Common::Thread::CoarseTimerTickNs();
+	const uint64_t timer_part = tick != 0 && nanoseconds >= 2 * tick ? nanoseconds - tick : nanoseconds;
+	for (uint64_t slept = 0; slept < timer_part; slept = Common::SteadyNs() - start) {
+		Common::Thread::SleepNano(std::min(timer_part - slept, slice_nanos));
+	}
+	while (Common::SteadyNs() - start < nanoseconds) {
+		std::this_thread::yield();
 	}
 }
 
