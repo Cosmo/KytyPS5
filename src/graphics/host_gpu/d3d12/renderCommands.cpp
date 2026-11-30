@@ -1241,10 +1241,12 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 	}
 
 	// D3D12 has no feedback loops. A depth target the pixel stage samples while the draw writes neither depth nor stencil (nor clears
-	// them) is bound read-only, so it can be a depth-read target and a shader resource at once. Any other texture the draw samples from
-	// subresources it renders to reads a copy taken now, before the targets are bound: the image as it was before the draw, as each
-	// pixel reads its own before writing it, while the target stays writable. (The reused pixel bindings are the last pixel shader's
-	// when this draw has none.)
+	// them) is bound read-only, so it can be a depth-read target and a shader resource at once. A depth target the draw samples and
+	// writes reads a copy taken now, before the targets are bound: the image as it was before the draw, while the target stays
+	// writable (bound read-only, the draw lost its depth and stencil writes). A color target the draw samples is read directly, as
+	// upstream's renderer reads it in the general layout: a copy of it for every such draw took a game ~55 full-screen copies a frame
+	// at 4K on the Series X, 60 -> 45 fps, and reading it directly showed no difference there. (The reused pixel bindings are the last
+	// pixel shader's when this draw has none.)
 	const bool read_only_depth = state.ps_active && !m_targets.depth.AttachmentWriteAspects() &&
 	                             SamplesDepthTarget(m_targets.depth, bindings.pixel);
 	m_read_only_depth = read_only_depth ? m_targets.depth.image_id : ImageId {};
@@ -1259,11 +1261,8 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 				return ImageRangeOverlaps(sampled.base_level, sampled.level_count, target.base_level, target.level_count) &&
 				       ImageRangeOverlaps(sampled.base_layer, sampled.layer_count, target.base_layer, target.layer_count);
 			};
-			bool rendered = !read_only_depth && binding.image_id == m_targets.depth.image_id &&
-			                overlaps(m_targets.depth.desc.view_info);
-			for (uint32_t i = 0; i < m_targets.color_count && !rendered; i++) {
-				rendered = binding.image_id == m_targets.colors[i].image_id && overlaps(m_targets.colors[i].desc.view_info);
-			}
+			const bool rendered = !read_only_depth && binding.image_id == m_targets.depth.image_id &&
+			                      overlaps(m_targets.depth.desc.view_info);
 			if (!rendered) {
 				continue;
 			}
