@@ -124,6 +124,56 @@ static CONDITION_VARIABLE* ToCv(void** storage) {
 	return reinterpret_cast<CONDITION_VARIABLE*>(storage);
 }
 
+#if defined(KYTY_PLATFORM_UWP)
+// The console app owns three of the Series X's cores (logical processors 2-7, all its own, one L3), too few for ReserveCore's rule
+// (eight). This gives the calling thread the app's last core with its SMT sibling idle (on the console a busy sibling slowed a
+// draw-like loop 2.8-3.8 times), and the process's other threads the app's other cores. The CPU sets are read now: the console hands
+// them out a moment after the start. -1 where no cores are the app's own (a PC).
+static int ReserveAppCore() {
+	ULONG size = 0;
+	GetSystemCpuSetInformation(nullptr, 0, &size, GetCurrentProcess(), 0);
+	std::vector<uint8_t> buffer(size);
+	if (size == 0 || GetSystemCpuSetInformation(reinterpret_cast<SYSTEM_CPU_SET_INFORMATION*>(buffer.data()), size, &size,
+	                                            GetCurrentProcess(), 0) == 0) {
+		return -1;
+	}
+	using CpuSet = decltype(SYSTEM_CPU_SET_INFORMATION::CpuSet);
+	std::vector<const CpuSet*> sets;
+	std::bitset<256>           cores;
+	for (ULONG offset = 0; offset < size;) {
+		const auto& entry = *reinterpret_cast<const SYSTEM_CPU_SET_INFORMATION*>(&buffer[offset]);
+		offset += entry.Size;
+		if (entry.Type == CpuSetInformation && entry.CpuSet.AllocatedToTargetProcess != 0) {
+			sets.push_back(&entry.CpuSet);
+			cores.set(entry.CpuSet.CoreIndex);
+		}
+	}
+	if (cores.count() < 3) {
+		return -1;
+	}
+	const auto* last = *std::ranges::max_element(sets, {}, [](const CpuSet* set) { return set->CoreIndex; });
+	std::vector<ULONG> reserved;
+	std::vector<ULONG> others;
+	int                first = last->LogicalProcessorIndex;
+	for (const auto* set: sets) {
+		if (set->CoreIndex == last->CoreIndex) {
+			reserved.push_back(set->Id);
+			first = std::min<int>(first, set->LogicalProcessorIndex);
+		} else {
+			others.push_back(set->Id);
+		}
+	}
+	if (SetProcessDefaultCpuSets(GetCurrentProcess(), others.data(), static_cast<ULONG>(others.size())) == 0) {
+		return -1;
+	}
+	if (SetThreadSelectedCpuSets(GetCurrentThread(), reserved.data(), static_cast<ULONG>(reserved.size())) == 0) {
+		SetProcessDefaultCpuSets(GetCurrentProcess(), nullptr, 0);
+		return -1;
+	}
+	return first;
+}
+#endif
+
 static int ReserveCore() {
 	// Leave explicit affinity/CPU-set policies and multi-group systems alone.
 	DWORD_PTR      process_mask = 0;
@@ -257,6 +307,11 @@ bool Thread::IsMainThread() {
 
 int Thread::ReserveCoreForCurrentThread() {
 #if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
+#if defined(KYTY_PLATFORM_UWP)
+	if (const int processor = ReserveAppCore(); processor >= 0) {
+		return processor;
+	}
+#endif
 	return ReserveCore();
 #elif defined(__linux__)
 	const auto& core = GetCoreReservation();
