@@ -526,6 +526,8 @@ RenderExecutor::RenderTargets RenderExecutor::AcquireRenderTargets(CommandBuffer
 		if (!owner.registered || owner.binding.needs_rebind) {
 			EXIT("depth target changed after render-state discovery\n");
 		}
+		// The image keeps the clear value for pending HTile clears applied outside a depth bind (as upstream's 0f5133f51).
+		depth.desc.info.metadata.clear_word = std::bit_cast<uint32_t>(depth.depth_clear_value);
 		const auto view = cache.FindDepthTarget(depth.image_id, depth.desc);
 		ConsumeDepthClearState(cache, depth);
 		auto&       image = cache.GetImage(depth.image_id);
