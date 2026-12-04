@@ -50,11 +50,20 @@ struct Lifecycle {
 
 #define KYTY_PROFILER_FUNCTION(...) KYTY_PROFILER_BLOCK(nullptr __VA_OPT__(, ) __VA_ARGS__)
 
+// The end of a frame in Tracy's frame view: a guest flip shown. (With the manual lifetime, Tracy may only be called once it runs.)
+#define KYTY_PROFILER_FRAME()                                                                      \
+	do {                                                                                           \
+		if (tracy::ProfilerAvailable()) {                                                          \
+			FrameMark;                                                                             \
+		}                                                                                          \
+	} while (false)
+
 #else
 
 // A build without Tracy's zones (KYTY_PROFILER off): they cost nothing.
 #define KYTY_PROFILER_BLOCK(name, ...) static_cast<void>(0)
 #define KYTY_PROFILER_FUNCTION(...)    static_cast<void>(0)
+#define KYTY_PROFILER_FRAME()          static_cast<void>(0)
 
 #endif
 

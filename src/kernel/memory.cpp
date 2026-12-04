@@ -8,6 +8,7 @@
 #include "xbox/pagerRules.h"
 #include "xbox/pagerStore.h"
 #include "xbox/tunables.h"
+#include "common/profiler.h"
 #include "common/stringUtils.h"
 #include "common/threads.h"
 #include "common/virtualMemory.h"

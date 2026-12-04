@@ -300,6 +300,7 @@ void EmulatorHost::Start(winrt::Windows::UI::Xaml::Controls::SwapChainPanel cons
 		config.short_videos                = settings.short_videos;
 		config.gpu_memory_log              = settings.gpu_memory_log;
 		config.gpu_crash_diagnostics       = settings.gpu_crash_diagnostics;
+		config.profiler_enabled            = settings.profiler;
 		config.app_memory_usage            = [] { return static_cast<uint64_t>(winrt::Windows::System::MemoryManager::AppMemoryUsage()); };
 		config.app_memory_limit_bytes      = settings.app_memory_limit_mb != 0 ? static_cast<uint64_t>(settings.app_memory_limit_mb) << 20u
 		                                                                       : static_cast<uint64_t>(winrt::Windows::System::MemoryManager::AppMemoryUsageLimit());

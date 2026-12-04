@@ -284,7 +284,7 @@ if(MSVC)
 endif()
 
 set(TRACY_STATIC ON CACHE BOOL "" FORCE)
-# The zones only where the build wants them (KYTY_PROFILER, off in the UWP app).
+# Tracy's zones, unless the build leaves them out (KYTY_PROFILER off).
 if(DEFINED KYTY_PROFILER)
 	set(TRACY_ENABLE ${KYTY_PROFILER} CACHE BOOL "" FORCE)
 else()

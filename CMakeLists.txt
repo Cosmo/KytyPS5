@@ -201,14 +201,9 @@ if(KYTY_BUILD_UWP)
 		add_link_options($<$<CONFIG:Release>:/lldltocache:${CMAKE_BINARY_DIR}/lto-cache>)
 	endif()
 endif()
-# Tracy's profiling zones: the profiler only starts when the config asks for it, but every zone still costs a check. The UWP app leaves them
-# out unless asked (-DKYTY_PROFILER=ON for a profiling build).
-if(KYTY_BUILD_UWP)
-	set(KYTY_PROFILER_DEFAULT OFF)
-else()
-	set(KYTY_PROFILER_DEFAULT ON)
-endif()
-option(KYTY_PROFILER "Tracy's profiling zones in the build" ${KYTY_PROFILER_DEFAULT})
+# Tracy, in every build as upstream's: the profiler only starts when the config asks for it (the UWP app: Settings > Developer > Tracy profiler).
+# -DKYTY_PROFILER=OFF builds without Tracy.
+option(KYTY_PROFILER "Tracy's profiling zones in the build" ON)
 
 config_compiler_and_linker()
 
