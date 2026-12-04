@@ -219,6 +219,7 @@ bool DepthRangeInShader(const HW::Context& ctx, const ShaderVertexInputInfo& vs_
 void SetViewports(const CommandBuffer& buffer, ID3D12GraphicsCommandList* list,
                   const ShaderVertexInputInfo& vs_input_info, uint32_t width, uint32_t height,
                   D3D12::VertexRuntimeData& runtime, bool depth_in_shader) {
+	KYTY_PROFILER_FUNCTION();
 	const auto& ctx     = buffer.GetRegisters();
 	const auto& vp      = ctx.GetScreenViewport();
 	const auto& clip    = ctx.GetClipControl();
@@ -292,6 +293,7 @@ void SetViewports(const CommandBuffer& buffer, ID3D12GraphicsCommandList* list,
 
 void SetDynamicState(const CommandBuffer& buffer, ID3D12GraphicsCommandList* list,
                      const RenderDepthInfo& depth, bool depth_bounds, bool alpha_blend_factor) {
+	KYTY_PROFILER_FUNCTION();
 	const auto&       ctx   = buffer.GetRegisters();
 	const auto&       blend = ctx.GetBlendColor();
 	float             blend_constants[] {blend.red, blend.green, blend.blue, blend.alpha};
@@ -471,6 +473,7 @@ RenderExecutor::RenderTargets RenderExecutor::AcquireRenderTargets(CommandBuffer
                                                                    uint32_t         color_count,
                                                                    RenderDepthInfo& depth,
                                                                    bool read_only_depth) {
+	KYTY_PROFILER_FUNCTION();
 	EXIT_IF(colors == nullptr || color_count > RENDER_COLOR_ATTACHMENTS_MAX);
 	auto&         cache = m_context.GetTextureCache();
 	RenderTargets targets;
@@ -808,6 +811,7 @@ RenderExecutor::IndirectFans RenderExecutor::RecordIndirectFans(CommandBuffer& b
                                                                 const Buffer& records, uint64_t records_offset,
                                                                 const PreparedIndexBuffer& guest_indices, uint32_t index_element_size,
                                                                 bool restart) {
+	KYTY_PROFILER_FUNCTION();
 	auto&          kernels  = m_context.GetComputeKernels();
 	auto*          pipeline = kernels.Get(GPU_TILER_FAN_RECORDS_SPV);
 	const auto&    indirect = emit.indirect;
@@ -1005,6 +1009,7 @@ const char* RenderExecutor::PrepareTessDraw(const DrawCallInfo& draw, const Draw
 void RenderExecutor::RecordTessPasses(CommandBuffer& buffer, const DrawCallInfo& draw, const DrawEmitInfo& emit,
                                       const DrawRenderState& state, const TessDraw& tess, const PipelineCache::Pipeline& capture,
                                       const PipelineCache::Pipeline& hull) {
+	KYTY_PROFILER_FUNCTION();
 	auto* list  = buffer.Handle();
 	auto& trace = D3D12::GetGpuTrace();
 	auto& bindings = m_graphics_bindings;
@@ -1082,6 +1087,7 @@ void RenderExecutor::RecordTessPasses(CommandBuffer& buffer, const DrawCallInfo&
 void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallInfo& draw,
                                          DrawRenderState& state, const DrawEmitInfo& emit,
                                          const DrawIndexBufferSource& index_source) {
+	KYTY_PROFILER_FUNCTION();
 	if (CopyDepthToColor(buffer, draw, emit, state)) {
 		return;
 	}
@@ -1223,6 +1229,7 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 	Buffer*               mesh_index_buffer = nullptr;
 	uint64_t              mesh_index_data   = 0;
 	if (!mesh) {
+		KYTY_PROFILER_BLOCK("Draw: vertex and index buffers");
 		AcquireVertexBuffers(buffer, vs_input_info, vertex_bindings);
 		index_binding   = PrepareIndexBuffer(buffer, indices);
 	} else if (draw.indexed) {
@@ -1361,6 +1368,8 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 		return;
 	}
 
+	// (From here to the draw call.)
+	KYTY_PROFILER_BLOCK("Draw: record");
 	MakeRoomForDescriptors({&pipeline, mesh_compute, tess_capture, tess_hull});
 	// Resource preparation above may finish and restart the command list. From here on, every
 	// operation records into the current list and cannot touch guest memory.

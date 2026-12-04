@@ -1168,6 +1168,7 @@ bool FlipQueue::Flip() {
 		}
 		if (requests[0].cfg->bus == 0) {
 			Graphics::PerformanceOverlayRecordFlip(m_width, m_height);
+			KYTY_PROFILER_FRAME(); // (a frame in Tracy: a flip of the main display shown)
 		}
 	}
 

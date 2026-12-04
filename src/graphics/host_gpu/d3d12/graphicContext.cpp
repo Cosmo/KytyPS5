@@ -3,6 +3,7 @@
 #include "common/assert.h"
 #include "common/emulatorConfig.h"
 #include "common/logging/log.h"
+#include "common/profiler.h"
 #include "graphics/host_gpu/d3d12/d3d12Common.h"
 #include "graphics/host_gpu/d3d12/formats.h"
 #include "graphics/host_gpu/d3d12/dxilCompiler.h"
@@ -258,6 +259,7 @@ static void LogCapabilities(ID3D12Device* device) {
 }
 
 void GraphicContext::Create(bool enable_debug_layer) {
+	KYTY_PROFILER_FUNCTION(); // (the device and its allocator: upstream's CreateAllocator zone)
 	using D3D12::Check;
 	EXIT_IF(device != nullptr);
 

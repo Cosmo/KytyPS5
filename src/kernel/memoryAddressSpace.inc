@@ -251,6 +251,7 @@ public:
 		    [&](uint64_t start, uint64_t bytes) {
 			    std::memset(destination + (start - vaddr), 0, bytes);
 		    });
+		return true;
 	}
 
 	template <typename Gap>
@@ -831,6 +832,7 @@ public:
 	// Access violation at an address: commit its window when it is a page of a lazy region that is not committed yet.
 	// Returns false when the fault is not ours (a page watcher, a bad pointer), so the next handler sees it.
 	bool HandleCommitFault(uint64_t address, bool is_write) {
+		KYTY_PROFILER_FUNCTION();
 #if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
 		if (!m_lazy_enabled) {
 			return false;
@@ -1177,6 +1179,7 @@ public:
 		// holds), and the window becomes the section's view in one step. No thread ever sees the window empty, which a window committed first and
 		// filled after would be for one that reads it without a fault.
 		bool CommitFromStore(uint64_t window, uint64_t address, uint64_t size, uint32_t slot) override {
+			KYTY_PROFILER_BLOCK("Pager: read a window back from the swap file");
 			if (WallReached(size)) {
 				return false;
 			}
@@ -1298,6 +1301,7 @@ public:
 		}
 		// MakeRoom: the window is read-only and the caller holds the lock (a writer waits for it at its fault), so what is copied is what is stored.
 		bool Spill(uint64_t window, uint64_t address, uint64_t size, uint32_t& slot) override {
+			KYTY_PROFILER_BLOCK("Pager: write a window to the swap file (at a fault)");
 			auto* store = g_pager_store.load(std::memory_order_acquire);
 			if (store == nullptr) {
 				return false;
@@ -1559,6 +1563,11 @@ public:
 				}
 				const uint32_t slot    = m_pager_store->Alloc();
 				const uint64_t sum     = Xbox::PagerStore::Checksum(copy.data(), kWindow);
+				bool           written = false;
+				{
+					KYTY_PROFILER_BLOCK("Pager: write a window to the swap file");
+					written = m_pager_store->Write(slot, copy.data(), kWindow);
+				}
 				{
 					std::lock_guard lock(m_lazy_mutex);
 					if (written) {
@@ -1788,9 +1797,6 @@ public:
 				}
 			}
 		}
-		return std::any_of(m_owned.begin(), m_owned.end(), [vaddr, size](const auto& range) {
-			return vaddr >= range.first && vaddr + size <= range.first + range.second;
-		});
 	}
 
 	// A guest protection for lazy memory: reads and writes are all the host distinguishes (the guest never gets execute rights here).
@@ -2449,6 +2455,7 @@ private:
 		}
 	}
 
+	void ReserveGuestRegions() {
 #if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
 		const auto take = [this](uint64_t start, uint64_t size) {
 			AddFreeUnlocked(start, size);

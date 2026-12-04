@@ -110,6 +110,7 @@ function Invoke-Configure {
         "-DKYTY_WINPTHREAD_DLL=$env:KYTY_WINPTHREAD_DLL" $fetched `
         "-DKYTY_SPIRV_TO_DXIL_ROOT=$env:KYTY_SPIRV_TO_DXIL_ROOT" `
         $(if ($env:KYTY_FSR_SDK_ROOT) { "-DKYTY_FSR_SDK_ROOT=$env:KYTY_FSR_SDK_ROOT" }) `
+        $(if ($env:KYTY_PROFILER) { "-DKYTY_PROFILER=$env:KYTY_PROFILER" }) `
         $(if ($env:KYTY_UWP_PACKAGE_NAME) { "-DKYTY_UWP_PACKAGE_NAME=$env:KYTY_UWP_PACKAGE_NAME" }) `
         $(if ($env:KYTY_UWP_DISPLAY_NAME) { "-DKYTY_UWP_DISPLAY_NAME=$env:KYTY_UWP_DISPLAY_NAME" }) `
         $(if ($env:KYTY_UWP_PROTOCOL) { "-DKYTY_UWP_PROTOCOL=$env:KYTY_UWP_PROTOCOL" }) `

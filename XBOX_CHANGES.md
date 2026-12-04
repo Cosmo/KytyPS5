@@ -189,3 +189,4 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | Change | What | Upstream files touched | Checked |
 | --- | --- | --- | --- |
 | Debug tools | Game menu › Save frame dump (a frame's targets and a draw log), the GPU memory report (Developer, off), auto press with holds and sequences for unattended runs, crash reports with the last library calls, and a log line for draws the Xbox handles another way; none of it costs time while off | 22 files in 11 folders | PC and Series X: frame dumps and crash reports work |
+| UWP app: Tracy profiler | Tracy is built in, as in the desktop build: Settings › Developer › Tracy profiler (off) starts it with a game, and its viewer on a PC connects to the console's address, port 8086. The D3D12 renderer's own zones, frame marks and thread names; `-DKYTY_PROFILER=OFF` builds without Tracy | 13 files in 9 folders | Series X: a capture from a PC has the zones and thread names |

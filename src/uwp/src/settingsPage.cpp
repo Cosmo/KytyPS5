@@ -1211,6 +1211,17 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		    save();
 	    },
 	    {L"When the GPU hangs or crashes, the log names the shaders it was running and saves them.", L"Makes games slower."});
+#ifdef TRACY_ENABLE
+	// (A build without Tracy, -DKYTY_PROFILER=OFF, has no switch.)
+	AddSwitch(
+	    developer, explanation, L"Tracy profiler", settings.profiler,
+	    [state, save](bool on) {
+		    state->settings.profiler = on;
+		    save();
+	    },
+	    {L"Starts the Tracy profiler with a game. Its viewer on a PC connects to this console's address, port 8086.",
+	     L"Profiling may decrease emulator performance."});
+#endif
 	AddSwitch(
 	    testing, explanation, L"Multi-threaded video decoding", settings.video_decode_threads,
 	    [state, save](bool on) {

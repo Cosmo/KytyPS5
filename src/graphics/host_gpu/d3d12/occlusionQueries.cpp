@@ -2,6 +2,7 @@
 
 #include "common/emulatorConfig.h"
 #include "common/logging/log.h"
+#include "common/profiler.h"
 #include "graphics/host_gpu/d3d12/buffer.h"
 #include "graphics/host_gpu/d3d12/commandScheduler.h"
 #include "graphics/host_gpu/d3d12/d3d12Common.h"
@@ -80,6 +81,7 @@ void OcclusionQueries::Dump(uint64_t address) {
 
 void OcclusionQueries::PublishDumps() {
 	if (m_dumps.back().queries != m_read) {
+		KYTY_PROFILER_BLOCK("OcclusionQueries: wait for results");
 		m_scheduler.Wait(m_dumps.back().tick);
 	}
 	const auto results = m_results->Mapped();

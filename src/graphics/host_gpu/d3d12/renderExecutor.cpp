@@ -1,6 +1,7 @@
 #include "common/assert.h"
 #include "common/debugCounters.h"
 #include "common/logging/log.h"
+#include "common/profiler.h"
 #include "common/threads.h"
 #include "graphics/guest_gpu/hardwareContext.h"
 #include "graphics/host_gpu/d3d12/drawLog.h"
@@ -184,6 +185,7 @@ void RenderExecutor::CommitBindings(CommandBuffer& buffer, bool graphics,
                                     const PipelineCache::Pipeline&     pipeline,
                                     std::span<PreparedBindings* const> stages,
                                     std::span<const uint8_t>           runtime_data) {
+	KYTY_PROFILER_FUNCTION(); // (upstream's CommitBindings zone)
 	auto*       list   = buffer.Handle();
 	auto*       device = m_context.GetGraphics().device;
 	auto&       heap   = m_context.GetDescriptorHeap();

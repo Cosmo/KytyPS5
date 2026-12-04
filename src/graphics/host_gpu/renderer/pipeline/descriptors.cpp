@@ -859,6 +859,7 @@ void RenderExecutor::RebindImages(PreparedBindings& prepared) {
 
 void RenderExecutor::PrepareGraphicsBindings(std::span<PreparedBindings* const> stages,
                                              DrawTargets&                       targets) {
+	KYTY_PROFILER_FUNCTION();
 	bool uses_dma        = false;
 	bool uses_image_heap = false;
 	FindBuffers(stages);

@@ -1,5 +1,7 @@
 #include "common/threads.h"
 
+#include "common/profiler.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -277,6 +279,8 @@ void Thread::SetCurrentName(const std::string& name) {
 	if (name.empty()) {
 		return;
 	}
+	// The thread's name in Tracy too, while the profiler runs.
+	Profiler::SetThreadName(name.c_str());
 #if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
 	std::wstring wide(name.begin(), name.end());
 	SetThreadDescription(GetCurrentThread(), wide.c_str());

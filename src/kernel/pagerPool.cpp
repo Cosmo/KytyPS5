@@ -10,6 +10,7 @@
 #include <mutex>
 #include <vector>
 
+// The LZ4 Tracy brings. A build without Tracy (KYTY_PROFILER off) has no Tracy client to compile it, and then this file compiles it.
 #if defined(TRACY_ENABLE)
 #include "../../3rdparty/tracy/public/common/tracy_lz4.hpp"
 #else

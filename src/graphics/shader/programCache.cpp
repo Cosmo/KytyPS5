@@ -6,6 +6,7 @@
 #include "common/emulatorConfig.h"
 #include "common/file.h"
 #include "common/logging/log.h"
+#include "common/profiler.h"
 #include "graphics/guest_gpu/gpu_format.h"
 #include "graphics/guest_gpu/hardwareContext.h"
 #include "graphics/host_gpu/drawState.h"
@@ -319,6 +320,7 @@ struct ShaderProgramCache::Impl {
 		options.emit_debug_info = Config::GraphicsDebugDumpEnabled();
 		// The compile notice shows the translation from here on.
 		const Common::CompileActivity::Scope activity(Common::CompileActivity::Kind::Shader);
+		KYTY_PROFILER_BLOCK("Shader translation");
 		DumpShaderOriginal(stage_name, options.shader_hash, params.code);
 		ShaderRecompiler::ShaderSource source;
 		if (entry == programs.end()) source = ShaderRecompiler::PrepareShaderSource(params.code, options);

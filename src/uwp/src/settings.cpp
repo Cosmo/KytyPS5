@@ -135,6 +135,7 @@ AppSettings LoadSettings() {
 	read("short_videos", settings.short_videos);
 	read("gpu_memory_log", settings.gpu_memory_log);
 	read("gpu_crash_diagnostics", settings.gpu_crash_diagnostics);
+	read("profiler", settings.profiler);
 	read("app_memory_limit_mb", settings.app_memory_limit_mb);
 	read("auto_press_ms", settings.auto_press_ms);
 	read("auto_press_hold_ms", settings.auto_press_hold_ms);
@@ -235,6 +236,7 @@ void SaveSettings(const AppSettings& settings) {
 	json["short_videos"]               = settings.short_videos;
 	json["gpu_memory_log"]             = settings.gpu_memory_log;
 	json["gpu_crash_diagnostics"]      = settings.gpu_crash_diagnostics;
+	json["profiler"]                   = settings.profiler;
 	json["impulse_triggers"]           = settings.impulse_triggers;
 	json["haptic_rumble"]              = settings.haptic_rumble;
 	json["motion_stick_up_forward"]    = settings.motion_stick_up_forward;

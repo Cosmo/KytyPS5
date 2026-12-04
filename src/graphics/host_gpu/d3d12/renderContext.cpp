@@ -3,6 +3,7 @@
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "common/emulatorConfig.h"
+#include "common/profiler.h"
 #include "graphics/guest_gpu/graphicsRun.h"
 #include "graphics/host_gpu/frameDump.h"
 #include "graphics/host_gpu/regionDefinitions.h"
@@ -72,6 +73,7 @@ VideoOut::VideoOutDriver& RenderContext::GetVideoOut() const {
 }
 
 bool RenderContext::HandleFault(PageFaultAccess access, uint64_t fault_vaddr) noexcept {
+	KYTY_PROFILER_FUNCTION();
 	// The host reports the faulting byte, not the access width; its page is what counts.
 	constexpr uint64_t fault_size = 1;
 	if (!IsMapped(fault_vaddr, fault_size)) {
@@ -82,6 +84,15 @@ bool RenderContext::HandleFault(PageFaultAccess access, uint64_t fault_vaddr) no
 		return true;
 	}
 	if (access == PageFaultAccess::Write) {
+		{
+			KYTY_PROFILER_BLOCK("HandleFault: buffers");
+			m_buffer_cache.InvalidateMemory(fault_vaddr, fault_size);
+		}
+		{
+			KYTY_PROFILER_BLOCK("HandleFault: textures (with their lock)");
+			m_texture_cache.InvalidateMemory(fault_vaddr, fault_size);
+		}
+		KYTY_PROFILER_BLOCK("HandleFault: image heap");
 		m_image_heap.InvalidateMemory(fault_vaddr, fault_size);
 	} else {
 		m_buffer_cache.ReadMemory(fault_vaddr, fault_size);

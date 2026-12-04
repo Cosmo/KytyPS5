@@ -8,6 +8,7 @@
 #include "xbox/pagerRules.h"
 #include "xbox/pagerStore.h"
 #include "xbox/tunables.h"
+#include "common/profiler.h"
 #include "common/stringUtils.h"
 #include "common/threads.h"
 #include "common/virtualMemory.h"
@@ -2096,10 +2097,6 @@ static void UnmapMemoryOwner(const VirtualRanges::Range& range, bool keep_pool_r
 		EXIT_IF(!g_virtual_ranges->Add(vaddr, len, 0, 0, 0, VirtualRangeType::PoolReserved,
 		                               range.name));
 	}
-	if (range.type == VirtualRangeType::Pooled) {
-		MemoryPoolSubtractCommitted(len);
-	}
-}
 
 	if (g_free_callback != nullptr && IsCommittedRangeType(range.type)) {
 		g_free_callback(vaddr, len);
