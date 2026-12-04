@@ -190,3 +190,27 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 | --- | --- | --- | --- |
 | Debug tools | Game menu › Save frame dump (a frame's targets and a draw log), the GPU memory report (Developer, off), auto press with holds and sequences for unattended runs, crash reports with the last library calls, and a log line for draws the Xbox handles another way; none of it costs time while off | 22 files in 11 folders | PC and Series X: frame dumps and crash reports work |
 | UWP app: Tracy profiler | Tracy is built in, as in the desktop build: Settings › Developer › Tracy profiler (off) starts it with a game, and its viewer on a PC connects to the console's address, port 8086. The D3D12 renderer's own zones, frame marks and thread names; `-DKYTY_PROFILER=OFF` builds without Tracy | 13 files in 9 folders | Series X: a capture from a PC has the zones and thread names |
+
+## Documentation
+
+| Change | What | Upstream files touched | Checked |
+| --- | --- | --- | --- |
+| README and the changes list | The README for the Xbox version (what it adds, screenshots, getting started, development, how the branches follow upstream), and this list's known limits and notes | `README.md` | — |
+
+## Known limits on the Series X
+
+- **Vertex values in pixel shaders**: the Series X has no barycentrics, so a pixel shader that reads its triangle's three vertex values (P0, P10, P20) gets the interpolated value and zeros; surfaces whose shaders need them show black speckles. On a PC the Mesa patch reads them with `AttributeAtVertex`.
+- **DLSS for PSSR**: upstream's DLSS options apply to its NVIDIA Vulkan path; D3D12 uses linear PSSR or FSR.
+- **Multisampled storage images**: a shader that writes a multisampled image stops the game; D3D12 below shader model 6.7 cannot write them.
+- **Fractional depth bias**: D3D12 takes a constant depth bias in whole depth units, so a guest polygon offset between them is rounded.
+- **Tessellation**: runs as compute passes behind a Testing switch, off by default as upstream; isoline patches are skipped.
+- **Native ray tracing**: upstream's `--native-rt` is not in the D3D12 renderer: UWP apps on the Xbox have no DirectX Raytracing.
+
+## Notes on running the CPU tests
+
+- The tests that start the guest memory each reserve 13.8 GB of address space on the desktop; run in parallel, several fail with "could not reserve 13824 MB". Run them one at a time (`ctest -j 1`) and they pass.
+- `shader_recompiler_compute` and `pm4_context_state` fail in `Pm4NativeTargetGeometry` ("legacy register holes"), as before these changes.
+
+## Research guards the D3D12 renderer does not apply
+
+Guards G1 to G15 of the research are applied as `docs/d3d12-backend.md` lists, except: **G6** (loops with `break` need `[loop]`: there is no HLSL, shaders go through `spirv_to_dxil`), **G3** and **G7** (not handled specially, not run on the console), **G5** and **G13** (nothing needed them).

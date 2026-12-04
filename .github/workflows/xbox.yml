@@ -177,6 +177,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $source = "https://github.com/$env:GITHUB_REPOSITORY/blob/$env:GITHUB_SHA"
           $notes = @"
+          For the **Xbox Series X|S** in Developer Mode (not the Xbox One). [Changes and known limits]($source/XBOX_CHANGES.md)
 
           **Install**
           1. Unzip on a PC.
