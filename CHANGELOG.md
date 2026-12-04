@@ -4,6 +4,19 @@ All notable changes to KytyPS5 for Xbox are listed here, newest first. Each vers
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are the app's package versions.
 
+## [Unreleased]
+
+Macros, and a core of its own for the GPU thread.
+
+### Added
+
+- Macros (Settings › Testing › Macros): button presses and stick moves for a game from a text file in the data folder's `_Macros` (`<title ID>.txt`, else `default.txt`), with waits, loops and conditions on the game time, a line in the log or a shader the game draws with. View + Menu + both bumpers records your own presses into such a file, to replay them. While macros are on, the overlay's Controllers panel shows the macro's file and the presses and stick moves it sends. The format: `docs/macros.md`. Off by default.
+
+### Changed
+
+- The GPU thread has a core of its own on the Series X. The app gets three of the console's cores (six threads) to itself; the GPU thread now takes one of them alone, and the game's threads share the other two. Two CPU-heavy games run 7 to 12% faster (21.6 → 23.8 fps, 16.1 → 17–18 fps).
+- Faster starts for games set to "Build known ones first" in the library: the pipelines with the most shader code are built first, and the largest on the GPU thread's core, which is idle until the game starts. One game's start went from 153 to 102 seconds.
+
 ## [1.1.26338.1055] - 2026-12-04
 
 Tracy profiler, and faster shaders.
