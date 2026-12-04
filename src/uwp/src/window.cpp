@@ -11,6 +11,7 @@
 #include "common/threads.h"
 #include "emulatorHost.h"
 #include "input.h"
+#include "macros.h"
 #include "graphics/host_gpu/d3d12/renderContext.h"
 #include "graphics/host_gpu/d3d12/windowContext.h"
 #include "graphics/host_gpu/workCounters.h"
@@ -58,6 +59,7 @@ Presenter& WindowInit(uint32_t width, uint32_t height) {
 	window->swapchain_resized         = [](IDXGISwapChain1* swapchain) { EmulatorHost::Get().ScaleSwapChain(swapchain); };
 	window->frame_presented           = [] {
         EmulatorHost::Get().FramePresented();
+        Kyty::Uwp::Macros::FramePresented();
         // The window title shows the progress (`uwp.ps1 run` reads it): the frame count and the frames of the last second.
         static uint64_t frames        = 0;
         static uint64_t second_start  = GetTickCount64();
@@ -103,6 +105,8 @@ void WindowRun() {
 	// The app's UI thread runs the window; this thread only waits for the end of the game.
 	while (!Kyty::Uwp::EmulatorHost::Get().WaitForExit(250)) {
 	}
+	// A macro stops with the game, and a recording is saved.
+	Kyty::Uwp::Macros::Stop();
 	// What the renderer made is kept for the next start (a dirty build, or a change since the last save, saves nothing).
 	if (g_window->render_context != nullptr) {
 		Common::LockGuard lock(g_window->render_context->GetMutex());

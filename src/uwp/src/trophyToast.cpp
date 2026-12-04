@@ -57,6 +57,22 @@ void Send(const dom::XmlDocument& document, const std::string& what) {
 
 } // namespace
 
+void ShowNoticeToast(const std::wstring& title, const std::wstring& text) {
+	const std::string what = "notice (" + winrt::to_string(title) + ")";
+	try {
+		dom::XmlDocument document;
+		document.LoadXml(L"<toast><visual><binding template=\"ToastGeneric\"><text/><text/></binding></visual></toast>");
+		const std::array<winrt::hstring, 2> lines = {winrt::hstring(title), winrt::hstring(text)};
+		const auto                          texts = document.GetElementsByTagName(L"text");
+		for (uint32_t index = 0; index < lines.size(); index++) {
+			texts.Item(index).AppendChild(document.CreateTextNode(lines[index]));
+		}
+		Send(document, what);
+	} catch (const winrt::hresult_error& error) {
+		Log("%s failed: 0x%08X %ls\n", what.c_str(), static_cast<uint32_t>(error.code().value), error.message().c_str());
+	}
+}
+
 void ShowTrophyToast(const std::string& name, const std::wstring& link) {
 	const std::string what = "trophy notification (" + name + ")";
 	try {

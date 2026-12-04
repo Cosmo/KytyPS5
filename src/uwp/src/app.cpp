@@ -9,6 +9,7 @@
 #include "gameLibrary.h"
 #include "gameSource.h"
 #include "input.h"
+#include "macros.h"
 #include "keyboard.h"
 #include "launcher.h"
 #include "log.h"
@@ -918,6 +919,10 @@ xaml::UIElement CreateEmulatorPage(std::filesystem::path game) {
 			    ShowTrophyToast(name, std::wstring(TrophyLinkArguments(title_id, name)));
 		    });
 	    });
+	// The macros' notices ("Recording macro", "Macro saved") as system notifications, made on the UI thread.
+	Macros::SetNoticeHandler([dispatcher = page.Dispatcher()](const std::wstring& title, const std::wstring& text) {
+		(void)dispatcher.RunAsync(winrt::Windows::UI::Core::CoreDispatcherPriority::Normal, [title, text] { ShowNoticeToast(title, text); });
+	});
 	// The launch screen goes when the game says it is ready to be seen (sceSystemServiceHideSplashScreen), as on the PS5. A game that never says so
 	// is shown once it presents steadily: at once over the card, 10 s later over its own start screen.
 	const auto launch    = page.FindName(L"Launch").as<xaml::UIElement>();

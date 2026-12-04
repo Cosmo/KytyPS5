@@ -2,6 +2,7 @@
 #include "dsu.h"
 #include "fileAccess.h"
 
+#include "macros.h"
 #include "padHost.h"
 #include "log.h"
 
@@ -111,10 +112,11 @@ struct XboxController {
 	bool     touching = false;
 	// For the launcher's activity mark: the last reading.
 	gaming::GamepadReading previous {};
-	// View + Menu are held for the game menu (or, with both triggers, the overlay): the game gets
-	// nothing until they are released.
+	// View + Menu are held for the game menu (or, with both triggers, the overlay; with both bumpers,
+	// a macro recording): the game gets nothing until they are released.
 	bool chord          = false;
 	bool chord_triggers = false;
+	bool chord_bumpers  = false;
 
 	// Large and small motor, left and right trigger.
 	std::array<uint8_t, 4>           vibration {};
@@ -186,7 +188,16 @@ std::atomic_bool            g_activate   = false;
 // Set when the game resumes: the input thread then blocks the buttons still held.
 std::atomic_bool            g_resumed = false;
 
-void RunChord(bool overlay) {
+enum class Chord { Menu, Overlay, Recording };
+
+void RunChord(Chord chord) {
+	// The recording chord records only while macros are on; otherwise it opens the game menu as View + Menu does.
+	if (chord == Chord::Recording && Macros::Enabled()) {
+		Log("chord: View + Menu + bumpers (macro recording)\n");
+		Macros::ToggleRecording();
+		return;
+	}
+	const bool overlay = chord == Chord::Overlay;
 	Log(overlay ? "chord: View + Menu + triggers (overlay)\n" : "chord: View + Menu (game menu)\n");
 	std::function<void()> handler;
 	{
@@ -419,22 +430,28 @@ Controller::HostPadState MapReading(XboxController& controller, const gaming::Ga
 	};
 
 	// View + Menu: decided on release, so the order of the presses doesn't matter. The game menu,
-	// or the overlay when both triggers were pulled as well. Until then the game gets nothing.
-	const bool view     = is_held(gaming::GamepadButtons::View);
-	const bool menu     = is_held(gaming::GamepadButtons::Menu);
-	const bool triggers = reading.LeftTrigger > 0.5 && reading.RightTrigger > 0.5;
+	// or the overlay when both triggers were pulled as well, or a macro recording when both bumpers
+	// were pressed. Until then the game gets nothing.
+	const bool view         = is_held(gaming::GamepadButtons::View);
+	const bool menu         = is_held(gaming::GamepadButtons::Menu);
+	const bool triggers     = reading.LeftTrigger > 0.5 && reading.RightTrigger > 0.5;
+	const bool left_bumper  = is_held(gaming::GamepadButtons::LeftShoulder);
+	const bool right_bumper = is_held(gaming::GamepadButtons::RightShoulder);
 	if (view && menu) {
 		controller.chord = true;
 	}
 	if (controller.chord) {
 		controller.chord_triggers = controller.chord_triggers || triggers;
-		const bool released   = !view && !menu && (!controller.chord_triggers ||
-		                                          (reading.LeftTrigger < 0.1 && reading.RightTrigger < 0.1));
+		controller.chord_bumpers  = controller.chord_bumpers || (left_bumper && right_bumper);
+		const bool released = !view && !menu &&
+		                      (!controller.chord_triggers || (reading.LeftTrigger < 0.1 && reading.RightTrigger < 0.1)) &&
+		                      (!controller.chord_bumpers || (!left_bumper && !right_bumper));
 		if (released) {
-			const bool overlay    = controller.chord_triggers;
+			const Chord chord = controller.chord_triggers ? Chord::Overlay : controller.chord_bumpers ? Chord::Recording : Chord::Menu;
 			controller.chord          = false;
 			controller.chord_triggers = false;
-			RunChord(overlay);
+			controller.chord_bumpers  = false;
+			RunChord(chord);
 		}
 		controller.touching = false;
 		return {};
@@ -1066,7 +1083,7 @@ void Update(Clock::time_point now) {
 		// The PS button also closes the game menu again.
 		const bool home = controller.fresh && data.home && controller.player >= 0;
 		if (home && !controller.home && g_game_input) {
-			RunChord(false);
+			RunChord(Chord::Menu);
 		}
 		controller.home = home;
 		if (!controller.fresh) {

@@ -1247,6 +1247,15 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	    {L"Ends the videos games play through the system video player after one second, so intros and logos pass quickly.",
 	     L"Videos that loop play normally. Videos a game decodes itself play in full."});
 	AddSwitch(
+	    testing, explanation, L"Macros", settings.macros,
+	    [state, save](bool on) {
+		    state->settings.macros = on;
+		    save();
+	    },
+	    {L"Presses buttons in a game from a text file in the data folder: _Macros\\<title ID>.txt, or _Macros\\default.txt for every game. "
+	     L"View + Menu + both bumpers records your own presses into such a file.",
+	     L"For test runs and replays. Applies when a game starts."});
+	AddSwitch(
 	    testing, explanation, L"PlayGo fallback", settings.playgo_fallback,
 	    [state, save](bool on) {
 		    state->settings.playgo_fallback = on;

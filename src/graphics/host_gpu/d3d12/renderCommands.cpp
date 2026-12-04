@@ -22,6 +22,7 @@
 #include "graphics/host_gpu/renderer/debug.h"
 #include "graphics/host_gpu/renderer/depthRenderTarget.h"
 #include "graphics/host_gpu/renderer/renderDraw.h"
+#include "graphics/host_gpu/shaderWatch.h"
 #include "graphics/host_gpu/workCounters.h"
 #include "graphics/shader/recompiler/HostShaderFeatures.h"
 #include "graphics/shader/recompiler/ir/MeshEmulation.h"
@@ -1324,6 +1325,13 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 		static std::atomic_bool warned = false;
 		WarnOnce(warned, "the back faces of a draw with per-face stencil values could not get their own pipeline; they are not drawn");
 		back_pass = nullptr;
+	}
+	// A macro that waits for a game shader (ShaderWatch): this draw's vertex and pixel shader.
+	if (ShaderWatch::Active()) {
+		const auto& vs_module = state.vertex_info[0].stage.module;
+		const auto& ps_module = state.ps_input_info.stage.module;
+		ShaderWatch::NoteDraw(vs_module != nullptr ? vs_module->info.shader_hash : 0,
+		                      state.ps_active && ps_module != nullptr ? ps_module->info.shader_hash : 0);
 	}
 	if (FrameDump::LogActive()) {
 		FrameDump::LogDraw(DescribeDraw(m_context.GetGraphics(), buffer, draw, state, m_targets, topology, primitive_restart_enable, mesh, emulated_mesh, pipeline, bindings.vertex[0],

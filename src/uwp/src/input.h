@@ -19,7 +19,8 @@
 // turn it with the stick pressed in; full deflection is 180 degrees. Rumble and adaptive triggers (as rumble of the trigger's motor: while it
 // is squeezed against resistance, while it vibrates, and a kick when a weapon effect gives way) come back to the controller, and the haptic
 // feedback as gentle rumble. View + Menu together open the game menu, or
-// with both triggers pulled as well toggle the overlay: on every Xbox controller, whatever its player.
+// with both triggers pulled as well toggle the overlay, or with both bumpers, while macros are on (macros.h), start or stop a macro
+// recording: on every Xbox controller, whatever its player.
 namespace Kyty::Uwp {
 
 // Starts reading the controllers (at app start, for the launcher's list); the game gets their

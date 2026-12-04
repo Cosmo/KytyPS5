@@ -3,6 +3,8 @@
 #include "emulatorHost.h"
 #include "fileAccess.h"
 #include "input.h"
+#include "macros.h"
+#include "padHost.h"
 #include "processorLoad.h"
 #include "settingTiles.h"
 #include "settings.h"
@@ -319,15 +321,13 @@ constexpr wchar_t OverlayMarkup[] = LR"xaml(
     <StackPanel Spacing="4">
       <TextBlock Typography.NumeralAlignment="Tabular" Text="Controllers" Style="{StaticResource CaptionTextBlockStyle}"
                  Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}" />
-      <!-- One row per controller: its number, the controller symbol and its name, each in a column. -->
-      <Grid x:Name="Controllers" ColumnSpacing="8" RowSpacing="2">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="Auto" />
-          <ColumnDefinition Width="Auto" />
-          <ColumnDefinition Width="Auto" />
-          <ColumnDefinition Width="Auto" />
-        </Grid.ColumnDefinitions>
-      </Grid>
+      <!-- One row per controller: its number, the controller symbol and its name (UpdateControllers). -->
+      <StackPanel x:Name="Controllers" Spacing="2" HorizontalAlignment="Left" />
+      <!-- While macros are on, a section of its own: "Macro – <file>" and the presses and stick moves the macro last sent the game (UpdateControllers). -->
+      <StackPanel x:Name="MacroSection" Spacing="4" Margin="0,4,0,0" Visibility="Collapsed">
+        <TextBlock x:Name="MacroTitle" Style="{StaticResource CaptionTextBlockStyle}" Typography.NumeralAlignment="Tabular"
+                   Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}" />
+      </StackPanel>
     </StackPanel>
   </Border>
 
@@ -895,7 +895,9 @@ struct GameOverlay::State {
 	xaml::Controls::TextBlock  saved_pipelines {nullptr};
 	xaml::Controls::TextBlock  compile_wait {nullptr};
 	xaml::Controls::TextBlock  swap_wait {nullptr};
-	xaml::Controls::Grid       controllers {nullptr};
+	xaml::Controls::StackPanel controllers {nullptr};
+	xaml::Controls::StackPanel macro_section {nullptr};
+	xaml::Controls::TextBlock  macro_title {nullptr};
 	xaml::Controls::TextBlock  log {nullptr};
 	size_t                     log_lines = LOG_LINES;
 	bool                       headset_mic_option = false; // the settings page's: the headset microphone as the controller's
@@ -988,6 +990,7 @@ struct GameOverlay::State {
 	void Update();
 	void UpdateRates(const MemoryTotals& totals);
 	void UpdateControllers();
+	[[nodiscard]] static xaml::Controls::StackPanel PressRow(const std::vector<Kyty::Uwp::Pad::RecentPress>& presses, double available);
 	void UpdateNotice();
 	void UpdateFrame();
 	void DrawGraph();
@@ -1124,54 +1127,233 @@ void GameOverlay::State::Update() {
 	}
 }
 
+// A press as PS5 symbols, each with its colour (0: the text's own): up to three buttons pressed together ("L1", "+", "✕"), more as the first
+// two and "+…"; a stick's move as the stick and its direction ("L↗"). The face buttons in their colours on the controller: triangle green,
+// circle red, cross blue, square pink, lighter on the dark boxes of earlier presses and darker on the light box of a held one. The face
+// buttons and the sticks' arrows come from one symbol font, so that they have the same size.
+struct PressPart {
+	std::wstring text;
+	uint32_t     rgb         = 0; // on the dark boxes of earlier presses
+	uint32_t     held_rgb    = 0; // on the light box of a held press
+	bool         symbol_font = false;
+};
+static std::vector<PressPart> PressParts(const Kyty::Uwp::Pad::RecentPress& press) {
+	namespace Pad = Kyty::Uwp::Pad;
+	if (press.stick >= 0) {
+		static const wchar_t* const ARROWS[] = {L"↑", L"↗", L"→", L"↘", L"↓", L"↙", L"←", L"↖"};
+		return {{press.stick == 0 ? L"L" : L"R"}, {ARROWS[press.direction & 7], 0, 0, true}};
+	}
+	const uint32_t buttons = press.buttons;
+	struct Symbol {
+		uint32_t       bit;
+		const wchar_t* text;
+		uint32_t       rgb;
+		uint32_t       held_rgb;
+	};
+	static const Symbol SYMBOLS[] = {
+	    {Pad::PAD_BUTTON_L1, L"L1", 0, 0},               {Pad::PAD_BUTTON_R1, L"R1", 0, 0},
+	    {Pad::PAD_BUTTON_L2, L"L2", 0, 0},               {Pad::PAD_BUTTON_R2, L"R2", 0, 0},
+	    {Pad::PAD_BUTTON_L3, L"L3", 0, 0},               {Pad::PAD_BUTTON_R3, L"R3", 0, 0},
+	    {Pad::PAD_BUTTON_TRIANGLE, L"△", 0x3FD2A1, 0x0E8F67}, {Pad::PAD_BUTTON_CIRCLE, L"○", 0xFF6B6B, 0xD32F2F},
+	    {Pad::PAD_BUTTON_CROSS, L"✕", 0x7FB2FF, 0x2A66C9},    {Pad::PAD_BUTTON_SQUARE, L"□", 0xF59AD6, 0xB83E8E},
+	    {Pad::PAD_BUTTON_UP, L"↑", 0, 0},           {Pad::PAD_BUTTON_DOWN, L"↓", 0, 0},
+	    {Pad::PAD_BUTTON_LEFT, L"←", 0, 0},         {Pad::PAD_BUTTON_RIGHT, L"→", 0, 0},
+	    {Pad::PAD_BUTTON_OPTIONS, L"☰", 0, 0},      {Pad::PAD_BUTTON_TOUCH_PAD, L"TP", 0, 0}};
+	std::vector<const Symbol*> pressed;
+	for (const auto& symbol: SYMBOLS) {
+		if ((buttons & symbol.bit) != 0) {
+			pressed.push_back(&symbol);
+		}
+	}
+	std::vector<PressPart> parts;
+	for (size_t i = 0; i < pressed.size(); i++) {
+		if (pressed.size() > 3 && i == 2) {
+			parts.push_back({L"+…", 0, 0});
+			break;
+		}
+		if (i > 0) {
+			parts.push_back({L"+", 0, 0});
+		}
+		parts.push_back({pressed[i]->text, pressed[i]->rgb, pressed[i]->held_rgb, pressed[i]->rgb != 0});
+	}
+	return parts;
+}
+
+// What follows a press held half a second or more: how long (2.5s, 12s, 99s+).
+static std::wstring PressSuffix(const Kyty::Uwp::Pad::RecentPress& press) {
+	if (press.held_ms < 500) {
+		return {};
+	}
+	if (press.held_ms >= 100000) {
+		return L"99s+";
+	}
+	wchar_t text[16];
+	if (press.held_ms < 10000) {
+		swprintf_s(text, L"%.1fs", static_cast<double>(press.held_ms) / 1000.0);
+	} else {
+		swprintf_s(text, L"%llus", static_cast<unsigned long long>(press.held_ms / 1000));
+	}
+	return text;
+}
+
+// The controller panel's rows: a player's front parts have fixed widths (P1, then the controller symbol), so that the names stay where they
+// are.
+constexpr double PANEL_LABEL_WIDTH  = 26.0;
+constexpr double PANEL_SYMBOL_WIDTH = 24.0;
+constexpr double PANEL_NAME_GAP     = 8.0;
+// The panel's least width (ControllersPanel's MinWidth) less its padding.
+constexpr double PANEL_CONTENT_MIN = 220.0 - 24.0;
+// A press: a single button in a box of the row's height, square for the face buttons, the directions and Options, wider for L1-L3, R1-R3,
+// the touchpad and a stick's move; with a length, or with several buttons, as wide as its text.
+constexpr double PRESS_HEIGHT     = 20.0;
+constexpr double PRESS_WIDE_WIDTH = 28.0;
+
 // One row per connected controller, by player (ConnectedControllers): its player, the controller symbol, its name and, with a headset, the
-// headset symbol.
+// headset symbol. While macros are on (Settings › Testing), the Macro section under them: "Macro – <file>" and the presses and stick moves
+// the macro last sent the game. The rows and the section's title set the panel's width; the presses are fitted into it afterwards, so they never move or
+// widen anything.
 void GameOverlay::State::UpdateControllers() {
-	controllers.Children().Clear();
-	controllers.RowDefinitions().Clear();
+	std::vector<xaml::Controls::StackPanel> rows;
+	const auto label_row = [](xaml::Controls::TextBlock const& label, xaml::Controls::TextBlock const& symbol) {
+		xaml::Controls::StackPanel row;
+		row.Orientation(xaml::Controls::Orientation::Horizontal);
+		label.Width(PANEL_LABEL_WIDTH);
+		symbol.Width(PANEL_SYMBOL_WIDTH);
+		symbol.VerticalAlignment(xaml::VerticalAlignment::Center);
+		row.Children().Append(label);
+		row.Children().Append(symbol);
+		return row;
+	};
 	const auto connected = ConnectedControllers();
-	const auto add_row   = [this]() {
-		xaml::Controls::RowDefinition row;
-		row.Height(xaml::GridLengthHelper::Auto());
-		controllers.RowDefinitions().Append(row);
-		return static_cast<int32_t>(controllers.RowDefinitions().Size()) - 1;
-	};
-	const auto place = [this](xaml::FrameworkElement const& element, int32_t row, int32_t column) {
-		xaml::Controls::Grid::SetRow(element, row);
-		xaml::Controls::Grid::SetColumn(element, column);
-		controllers.Children().Append(element);
-	};
 	if (connected.empty()) {
-		xaml::Controls::TextBlock none;
+		xaml::Controls::TextBlock  none;
+		xaml::Controls::StackPanel row;
 		none.Text(L"None connected");
-		xaml::Controls::Grid::SetColumnSpan(none, 3);
-		place(none, add_row(), 0);
+		row.Children().Append(none);
+		rows.push_back(row);
 	}
 	const auto symbol = GetControllerSymbol();
 	for (const auto& controller: connected) {
-		const int32_t             row = add_row();
 		xaml::Controls::TextBlock number;
 		number.Text(controller.player < 0 ? std::wstring(L"–") : L"P" + std::to_wstring(controller.player + 1));
 		xaml::Documents::Typography::SetNumeralAlignment(number, xaml::FontNumeralAlignment::Tabular);
-		place(number, row, 0);
 		// A DSU controller: the network symbol of Segoe MDL2 Assets.
 		xaml::Controls::TextBlock icon;
 		icon.FontFamily(xaml::Media::FontFamily(controller.network ? L"Segoe MDL2 Assets" : symbol.font));
-		icon.Text(controller.network ? L"" : symbol.glyph);
-		icon.VerticalAlignment(xaml::VerticalAlignment::Center);
-		place(icon, row, 1);
+		icon.Text(controller.network ? L"" : symbol.glyph);
+		auto                      row = label_row(number, icon);
 		xaml::Controls::TextBlock name;
 		name.Text(controller.name);
-		place(name, row, 2);
+		name.Margin({PANEL_NAME_GAP, 0, 0, 0});
+		row.Children().Append(name);
 		if (controller.headset_mic) {
 			xaml::Controls::TextBlock headset;
 			headset.FontFamily(xaml::Media::FontFamily(HEADSET_SYMBOL_FONT));
 			headset.Text(HEADSET_SYMBOL);
 			headset.VerticalAlignment(xaml::VerticalAlignment::Center);
 			headset.Opacity(headset_mic_option ? 1.0 : 0.4);
-			place(headset, row, 3);
+			headset.Margin({PANEL_NAME_GAP, 0, 0, 0});
+			row.Children().Append(headset);
+		}
+		rows.push_back(row);
+	}
+	// The width: the widest row, and the macro's title while it shows, at least the panel's least.
+	double     width = PANEL_CONTENT_MIN;
+	const auto widen = [&width](xaml::UIElement const& element) {
+		element.Measure({std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity()});
+		width = std::max(width, static_cast<double>(element.DesiredSize().Width));
+	};
+	for (const auto& row: rows) {
+		widen(row);
+	}
+	const bool macro = Macros::Enabled();
+	if (macro) {
+		const auto status = Macros::CurrentStatus();
+		macro_title.Text(L"Macro – " + (status.file.empty() ? std::wstring(L"no file") : status.file) + (status.done ? L" · done" : L""));
+		widen(macro_title);
+	}
+	controllers.Children().Clear();
+	controllers.Width(width);
+	for (const auto& row: rows) {
+		controllers.Children().Append(row);
+	}
+	// The section: its title, then the presses (none yet: the title alone).
+	macro_section.Visibility(macro ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
+	while (macro_section.Children().Size() > 1) {
+		macro_section.Children().RemoveAt(1);
+	}
+	if (macro) {
+		if (const auto presses = Pad::MacroPresses(); !presses.empty()) {
+			macro_section.Children().Append(PressRow(presses, width));
 		}
 	}
+}
+
+// A row of last presses, from the newest back as long as they fit `available` (newest on the right): it is never wider.
+xaml::Controls::StackPanel GameOverlay::State::PressRow(const std::vector<Kyty::Uwp::Pad::RecentPress>& presses, double available) {
+	constexpr double GAP = 6.0;
+	xaml::Controls::StackPanel line;
+	line.Orientation(xaml::Controls::Orientation::Horizontal);
+	line.HorizontalAlignment(xaml::HorizontalAlignment::Left);
+	line.Spacing(GAP);
+	line.Width(available);
+	// Earlier presses: almost black boxes, light symbols. A held one: an almost white box, dark symbols.
+	const auto bright = xaml::Media::SolidColorBrush(winrt::Windows::UI::ColorHelper::FromArgb(255, 20, 20, 20));
+	const auto dim    = xaml::Media::SolidColorBrush(winrt::Windows::UI::ColorHelper::FromArgb(153, 255, 255, 255));
+	const auto box_on = xaml::Media::SolidColorBrush(winrt::Windows::UI::ColorHelper::FromArgb(255, 242, 242, 242));
+	const auto box    = xaml::Media::SolidColorBrush(winrt::Windows::UI::ColorHelper::FromArgb(217, 0, 0, 0));
+	double     width  = 0.0;
+	for (auto press = presses.rbegin(); press != presses.rend(); ++press) {
+		xaml::Controls::TextBlock text;
+		text.FontSize(14);
+		text.Foreground(press->held ? bright : dim);
+		// Each symbol in its colour: its dark shade on a held press's light box, its light one on the others' dark boxes.
+		for (const auto& part: PressParts(*press)) {
+			xaml::Documents::Run run;
+			run.Text(part.text);
+			if (part.symbol_font) {
+				run.FontFamily(xaml::Media::FontFamily(L"Segoe UI Symbol"));
+			}
+			const uint32_t rgb = press->held ? part.held_rgb : part.rgb;
+			if (rgb != 0) {
+				run.Foreground(xaml::Media::SolidColorBrush(winrt::Windows::UI::ColorHelper::FromArgb(
+				    press->held ? 255 : 204, static_cast<uint8_t>(rgb >> 16u), static_cast<uint8_t>(rgb >> 8u), static_cast<uint8_t>(rgb))));
+			}
+			text.Inlines().Append(run);
+		}
+		if (const auto suffix = PressSuffix(*press); !suffix.empty()) {
+			xaml::Documents::Run extra;
+			extra.Text(L" " + suffix);
+			extra.FontSize(11);
+			text.Inlines().Append(extra);
+		}
+		xaml::Documents::Typography::SetNumeralAlignment(text, xaml::FontNumeralAlignment::Tabular);
+		text.HorizontalAlignment(xaml::HorizontalAlignment::Center);
+		text.VerticalAlignment(xaml::VerticalAlignment::Center);
+		xaml::Controls::Border border;
+		border.CornerRadius({3, 3, 3, 3});
+		border.Height(PRESS_HEIGHT);
+		const uint32_t buttons = press->buttons;
+		const bool     stick   = press->stick >= 0;
+		const bool     single  = (stick || (buttons != 0 && (buttons & (buttons - 1)) == 0)) && PressSuffix(*press).empty();
+		constexpr uint32_t WIDE = Pad::PAD_BUTTON_L1 | Pad::PAD_BUTTON_R1 | Pad::PAD_BUTTON_L2 | Pad::PAD_BUTTON_R2 | Pad::PAD_BUTTON_L3 |
+		                          Pad::PAD_BUTTON_R3 | Pad::PAD_BUTTON_TOUCH_PAD;
+		if (single) {
+			border.Width(stick || (buttons & WIDE) != 0 ? PRESS_WIDE_WIDTH : PRESS_HEIGHT);
+		} else {
+			border.Padding({5, 0, 5, 0});
+		}
+		border.Background(press->held ? box_on : box);
+		border.Child(text);
+		border.Measure({std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity()});
+		const double need = border.DesiredSize().Width + (width > 0.0 ? GAP : 0.0);
+		if (width + need > available) {
+			break;
+		}
+		width += need;
+		line.Children().InsertAt(0, border);
+	}
+	return line;
 }
 
 // The run time, the frame rate and the compile notice, from values that never wait for the emulator, so the overlay keeps moving and shows at
@@ -2144,7 +2326,9 @@ GameOverlay::GameOverlay(xaml::Controls::Grid const& page, uint32_t index,
 	state.saved_pipelines   = find(L"SavedPipelines").as<xaml::Controls::TextBlock>();
 	state.compile_wait      = find(L"CompileWait").as<xaml::Controls::TextBlock>();
 	state.swap_wait         = find(L"SwapWait").as<xaml::Controls::TextBlock>();
-	state.controllers      = find(L"Controllers").as<xaml::Controls::Grid>();
+	state.controllers      = find(L"Controllers").as<xaml::Controls::StackPanel>();
+	state.macro_section    = find(L"MacroSection").as<xaml::Controls::StackPanel>();
+	state.macro_title      = find(L"MacroTitle").as<xaml::Controls::TextBlock>();
 	state.log              = find(L"Log").as<xaml::Controls::TextBlock>();
 	state.BuildCpuPanel();
 	state.BuildHitchesPanel();

@@ -3,7 +3,7 @@
 
 #include <array>
 #include <cstdint>
-#include <string>
+#include <vector>
 
 // The controller state the app's input code (input.cpp) hands to whoever consumes it: up to four local players, each with a PS5 pad state
 // already mapped from the Xbox controller, and what the game asks of the controller in return (rumble, adaptive trigger resistance).
@@ -73,11 +73,30 @@ struct HostPadFeedback {
 	std::array<std::array<uint8_t, 11>, 2> trigger_blocks {};
 };
 
-// Testing without a person at the controller: presses the confirm button (Cross on the PS5 pad, A on an Xbox controller) for a moment every
-// interval_ms, once the game's controller library exists, so that a game gets through its menus by itself. With hold_ms, every second press is held
-// that long (prompts that want the button held). With a sequence ("cross,circle,triangle,cross,cross:2500"), its buttons are pressed in turn,
-// interval_ms apart, each for 120 ms or the milliseconds after its colon, and then it starts over. Does nothing for 0 or when it runs already.
-void StartAutoPress(uint32_t interval_ms, uint32_t hold_ms, const std::string& sequence = {});
+// A macro's part of player 1's pad (macros.h): its buttons are pressed on top of the controller's (L2 and R2 as full presses), and a stick it
+// sets replaces the controller's stick until it lets go (x and y as the pad's axes, 0..255, y down).
+struct MacroPad {
+	uint32_t                buttons = 0;
+	std::array<bool, 2>     stick_set {}; // left, right
+	std::array<uint8_t, 4>  sticks {128, 128, 128, 128}; // left x, left y, right x, right y
+
+	bool operator==(const MacroPad&) const = default;
+};
+void SetMacroPad(const MacroPad& pad);
+
+// A press a macro sent the game (on player 1's pad), for the overlay's controller panel: its buttons (pressed together), or a stick's move
+// (`stick` 0 left, 1 right, toward `direction` in eighths clockwise from up: a stick more than a quarter of the way out, a new move when it
+// turns to another eighth); whether it is still held, and how long it was held.
+struct RecentPress {
+	uint32_t buttons   = 0;
+	int      stick     = -1;
+	int      direction = 0;
+	bool     held      = false;
+	uint64_t held_ms   = 0;
+};
+constexpr size_t RECENT_PRESSES = 16;
+// The macro's last presses, oldest first; the oldest go when more come.
+[[nodiscard]] std::vector<RecentPress> MacroPresses();
 
 void                          SetPlayerConnected(int player, bool connected);
 void                          SetPlayerState(int player, const HostPadState& state);

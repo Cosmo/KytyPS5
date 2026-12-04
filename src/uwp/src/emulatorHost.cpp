@@ -12,6 +12,7 @@
 #include "graphics/host_gpu/frameDump.h"
 #include "kernel/memory.h"
 #include "log.h"
+#include "macros.h"
 #include "padHost.h"
 #include "settings.h"
 
@@ -172,12 +173,17 @@ void EmulatorHost::Start(winrt::Windows::UI::Xaml::Controls::SwapChainPanel cons
 
 	// The game's patches, as with the desktop launcher's _Patches folder: <user data>\_Patches\<title ID>.json.
 	std::filesystem::path game_patch;
-	if (const auto title_id = ReadGame(game_dir).title_id; !title_id.empty()) {
+	const auto            title_id = ReadGame(game_dir).title_id;
+	if (!title_id.empty()) {
 		const auto patch = user_data / L"_Patches" / (winrt::to_hstring(title_id) + L".json").c_str();
 		if (IsFile(patch)) {
 			game_patch = patch;
 			Log("patches: %ls\n", patch.c_str());
 		}
+	}
+	// Macros (Settings › Testing): button presses from <user data>\_Macros, and the recording chord.
+	if (settings.macros) {
+		Macros::Start(user_data, title_id);
 	}
 	SetControllerOptions({settings.impulse_triggers, settings.haptic_rumble, settings.headset_speaker, settings.headset_mic,
 	                      settings.motion_stick_up_forward});
@@ -305,7 +311,6 @@ void EmulatorHost::Start(winrt::Windows::UI::Xaml::Controls::SwapChainPanel cons
 		config.app_memory_limit_bytes      = settings.app_memory_limit_mb != 0 ? static_cast<uint64_t>(settings.app_memory_limit_mb) << 20u
 		                                                                       : static_cast<uint64_t>(winrt::Windows::System::MemoryManager::AppMemoryUsageLimit());
 		StartMemoryWatch();
-		Pad::StartAutoPress(settings.auto_press_ms, settings.auto_press_hold_ms, settings.auto_press_sequence);
 		if (settings.frame_dump_after_s != 0) {
 			std::thread([seconds = settings.frame_dump_after_s] {
 				std::this_thread::sleep_for(std::chrono::seconds(seconds));
