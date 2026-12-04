@@ -15,6 +15,8 @@ What the Xbox version adds:
 - **Up to four players.** The DualSense's touchpad, motion sensors, adaptive triggers, haptic feedback, speaker and microphone are mapped to the Xbox controller and its headset.
 - **Games on a USB drive or in Development Files.** Game folders and `.zar` archives play from either, and saves, patches and trophies can live there too.
 
+## Screenshots
+
 <p align="center">
   <strong>Library</strong><br>
   <img src="docs/screenshots/xbox-01-home.png" width="608" alt="The game library of KytyPS5 on the Xbox Series X">
@@ -53,11 +55,20 @@ What the Xbox version adds:
   </tr>
 </table>
 
-Not every game that runs on a PC runs on the Xbox, and draws that the Series X cannot do, such as tessellation, are skipped.
+## Getting started
 
 - [Releases](https://github.com/Cosmo/KytyPS5/releases) has builds for the Xbox Series X|S in Developer Mode, with the install steps.
+- [src/uwp/README.md](src/uwp/README.md#setting-up-your-games-folder) explains how to set up your games.
+
+Not every game that runs on a PC runs on the Xbox, and draws that the Series X cannot do, such as tessellation, are skipped.
+
+## Development
+
 - [XBOX_CHANGES.md](XBOX_CHANGES.md) lists every change against upstream, one commit per topic, and the known limits on the Series X.
-- [src/uwp/README.md](src/uwp/README.md) explains how to build and install the app and how to set up your games.
+- [src/uwp/README.md](src/uwp/README.md) explains how to build and install the app.
+
+> [!NOTE]
+> The Xbox changes always sit on top of the latest KytyPS5. When upstream changes, they are rebased onto it and put on a new branch, `xbox-on-upstream-<date>-<upstream commit>`. The newest branch is the default branch, and releases are built from it. A new branch may rewrite the Xbox commits, for example to combine them per topic; earlier branches stay as they are. To follow this fork, switch to the newest branch instead of pulling into an old one.
 
 ## KytyPS5
 
