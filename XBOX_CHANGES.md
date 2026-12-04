@@ -195,7 +195,7 @@ KytyPS5 (upstream `KytyPS5/KytyPS5` at `d3e325159`) plus what it takes to run on
 
 | Change | What | Upstream files touched | Checked |
 | --- | --- | --- | --- |
-| README and the changes list | The README for the Xbox version (what it adds, screenshots, getting started, development, how the branches follow upstream), and this list's known limits and notes | `README.md` | — |
+| README and the changes list | The README for the Xbox version (what it adds, screenshots, getting started, development, how the branches follow upstream), this list's known limits and notes, and CHANGELOG.md with every release's changes | `README.md` | — |
 
 ## Known limits on the Series X
 

@@ -58,6 +58,7 @@ What the Xbox version adds:
 ## Getting started
 
 - [Releases](https://github.com/Cosmo/KytyPS5/releases) has builds for the Xbox Series X|S in Developer Mode, with the install steps.
+- [CHANGELOG.md](CHANGELOG.md) lists what changed in each release.
 - [src/uwp/README.md](src/uwp/README.md#setting-up-your-games-folder) explains how to set up your games.
 
 Not every game that runs on a PC runs on the Xbox, and draws that the Series X cannot do, such as tessellation, are skipped.
