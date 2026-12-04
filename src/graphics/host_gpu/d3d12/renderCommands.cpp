@@ -214,6 +214,18 @@ void SetViewports(const CommandBuffer& buffer, ID3D12GraphicsCommandList* list,
 	}
 	runtime.viewport_width  = viewports[0].Width;
 	runtime.viewport_height = viewports[0].Height;
+	// (Not again while they are the same on this list: CommandBuffer::DrawState.)
+	static_assert(Slots <= CommandBuffer::DrawState::MaxViewports);
+	auto& state = buffer.GetDrawState();
+	if (state.viewport_count != count ||
+	    std::memcmp(state.viewports.data(), viewports.data(), count * sizeof(D3D12_VIEWPORT)) != 0 ||
+	    std::memcmp(state.scissors.data(), scissors.data(), count * sizeof(D3D12_RECT)) != 0) {
+		list->RSSetViewports(count, viewports.data());
+		list->RSSetScissorRects(count, scissors.data());
+		state.viewport_count = count;
+		std::copy_n(viewports.begin(), count, state.viewports.begin());
+		std::copy_n(scissors.begin(), count, state.scissors.begin());
+	}
 }
 
 void SetDynamicState(const CommandBuffer& buffer, ID3D12GraphicsCommandList* list,
@@ -246,9 +258,31 @@ void SetDynamicState(const CommandBuffer& buffer, ID3D12GraphicsCommandList* lis
 			WarnOnce(warned, "a draw blends color channels with both the constant's alpha and its color; the alpha uses the color");
 		}
 	}
+	// (Each not again while it is the same on this list: CommandBuffer::DrawState.)
+	auto& state = buffer.GetDrawState();
+	if (!state.blend_set || std::memcmp(state.blend.data(), blend_constants, sizeof(blend_constants)) != 0) {
+		list->OMSetBlendFactor(blend_constants);
+		state.blend_set = true;
+		std::copy_n(blend_constants, 4, state.blend.begin());
+	}
 	if (depth.stencil_test_enable) {
+		const UINT reference = depth.stencil_front.reference;
+		if (!state.stencil_set || state.stencil_ref != reference) {
+			list->OMSetStencilRef(reference);
+			state.stencil_set = true;
+			state.stencil_ref = reference;
+		}
 	}
 	if (depth_bounds) {
+		const float min = ctx.GetDepthBoundsMin();
+		const float max = ctx.GetDepthBoundsMax();
+		if (!state.bounds_set || std::memcmp(&state.bounds_min, &min, sizeof(min)) != 0 ||
+		    std::memcmp(&state.bounds_max, &max, sizeof(max)) != 0) {
+			buffer.Handle1()->OMSetDepthBounds(min, max);
+			state.bounds_set = true;
+			state.bounds_min = min;
+			state.bounds_max = max;
+		}
 	}
 	if (ctx.GetLineWidth() != 1.0f) {
 		static std::atomic_bool warned = false;
@@ -328,6 +362,8 @@ RenderExecutor::RenderTargets RenderExecutor::AcquireRenderTargets(CommandBuffer
 		if (!owner.registered || owner.binding.needs_rebind) {
 			EXIT("depth target changed after render-state discovery\n");
 		}
+		// The image keeps the clear value for pending HTile clears applied outside a depth bind (as upstream's 0f5133f51).
+		depth.desc.info.metadata.clear_word = std::bit_cast<uint32_t>(depth.depth_clear_value);
 		const auto view = cache.FindDepthTarget(depth.image_id, depth.desc);
 		ConsumeDepthClearState(cache, depth);
 		auto&       image = cache.GetImage(depth.image_id);
@@ -485,6 +521,7 @@ bool RenderExecutor::CopyDepthToColor(CommandBuffer& buffer, const DrawCallInfo&
 	return true;
 }
 
+	buffer.InvalidateDrawState(); // (the domain draw sets its own again)
 void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallInfo& draw,
                                          DrawRenderState& state, const DrawEmitInfo& emit,
                                          const DrawIndexBufferSource& index_source) {
@@ -681,6 +718,7 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 		buffer.MeshHandle()->DispatchMesh(mesh_groups, draw.instance_count, 1);
 	} else {
 		list->IASetPrimitiveTopology(PrimitiveTopology(topology));
+			buffer.GetDrawState().stencil_ref = back_faces.stencil_front.reference;
 		}
 	}
 	trace.End(list, slot);

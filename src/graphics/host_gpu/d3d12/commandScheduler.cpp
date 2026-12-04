@@ -38,6 +38,12 @@ ID3D12GraphicsCommandList* CommandBuffer::Handle() const {
 	return m_list;
 }
 
+ID3D12GraphicsCommandList1* CommandBuffer::Handle1() const {
+	EXIT_IF(IsInvalid() || m_list1 == nullptr);
+	m_used = true;
+	return m_list1;
+}
+
 ID3D12GraphicsCommandList6* CommandBuffer::MeshHandle() const {
 	EXIT_IF(IsInvalid() || m_mesh_list == nullptr);
 	return m_mesh_list;
@@ -110,6 +116,9 @@ CommandScheduler::~CommandScheduler() {
 	if (m_mesh_list != nullptr) {
 		m_mesh_list->Release();
 	}
+	if (m_list1 != nullptr) {
+		m_list1->Release();
+	}
 	if (m_list != nullptr) {
 		m_list->Release();
 	}
@@ -136,6 +145,7 @@ void CommandScheduler::Shutdown() {
 	if (!m_command.IsInvalid()) {
 		Submit();
 	}
+		m_command.m_list1     = nullptr;
 	m_master.Wait(CurrentTick() - 1);
 	PopPendingOperations();
 	DrainPriorityOperations();
@@ -234,6 +244,7 @@ void CommandScheduler::PopPendingOperations() {
 		PendingOperation operation;
 		{
 			std::lock_guard lock(m_operation_mutex);
+			if (m_pending_operations.empty() || !IsFree(m_pending_operations.front().tick)) {
 				return;
 			}
 			operation = std::move(m_pending_operations.front());
@@ -373,15 +384,19 @@ CommandBuffer& CommandScheduler::BeginCommand() {
 			D3D12::Check(m_list->QueryInterface(IID_PPV_ARGS(&m_mesh_list)),
 			             "query ID3D12GraphicsCommandList6");
 		}
+		D3D12::Check(m_list->QueryInterface(IID_PPV_ARGS(&m_list1)), "query ID3D12GraphicsCommandList1");
 	} else {
 		D3D12::Check(m_list->Reset(allocator, nullptr), "reset command list");
 	}
 	m_command.m_list                  = m_list;
 	m_command.m_mesh_list             = m_mesh_list;
+	m_command.m_list1                 = m_list1;
+	m_command.m_draw_state            = {}; // (a new list has none set)
 	m_command.m_contains_encoded_draw = false;
 	return m_command;
 }
 
+	while (!m_timed_lists.empty() && IsFree(m_timed_lists.front().tick)) {
 uint64_t CommandScheduler::Submit() {
 	KYTY_PROFILER_FUNCTION();
 	EXIT_IF(m_command.IsInvalid());
@@ -399,6 +414,7 @@ uint64_t CommandScheduler::Submit() {
 
 	m_command.m_list                  = nullptr;
 	m_command.m_mesh_list             = nullptr;
+	m_command.m_list1                 = nullptr;
 	m_recorded_release_mem_writes     = 0;
 	m_recorded_release_mem_interrupts = 0;
 	m_recorded_draws                  = 0;

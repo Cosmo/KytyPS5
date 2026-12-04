@@ -12,6 +12,7 @@
 #include "graphics/guest_gpu/hardwareContext.h"
 #include "graphics/host_gpu/gpuBackend.h"
 #include "graphics/shader/recompiler/BufferFormat.h"
+#include "graphics/shader/recompiler/HostShaderFeatures.h"
 #include "graphics/shader/recompiler/ShaderRecompiler.h"
 #include "graphics/shader/recompiler/frontend/decode/ShaderDecoder.h"
 #include "graphics/shader/shaderCompiler.h"
@@ -486,9 +487,8 @@ void BuildStageStaticKey(const ShaderVertexInputInfo& info, std::vector<uint32_t
 		const auto& destination = info.resources_dst[i];
 		key.push_back(destination.registers_num);
 		key.push_back(static_cast<uint32_t>(destination.attr_id));
-		// Swizzle, channel count and type class; the pipeline key holds the format itself.
 		key.push_back(resource.DstSelXYZW() |
-		              static_cast<uint32_t>(kVertexFetchFormats[resource.RawFormat()]) << 12u);
+		              static_cast<uint32_t>(kVertexFetchFormats[resource.RawFormat()]) << 12u |
 	}
 }
 

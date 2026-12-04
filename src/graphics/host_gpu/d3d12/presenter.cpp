@@ -35,6 +35,8 @@ struct Presenter::Frame {
 	uint32_t                      height       = 0;
 	D3D12_RESOURCE_STATES         state        = D3D12_RESOURCE_STATE_COMMON;
 	bool                          blank        = false;
+	// The VideoOut format's source flags (VideoOutSourceFlags): PQ (4) and linear (8). The blit converts such a frame to SDR.
+	uint32_t                      source_flags = 0;
 	std::array<float, 4>          color        = {0.0f, 0.0f, 0.0f, 1.0f};
 	uint64_t                      present_tick = 0;
 	bool                          busy         = false;
@@ -119,6 +121,9 @@ public:
 		}
 	}
 
+	// A free frame, one of `width` x `height` in `family` if there is one (as upstream's since bec67b786: its image is kept, not made
+	// anew by Frame::Configure).
+	Presenter::Frame* Acquire(uint32_t width = 0, uint32_t height = 0, DXGI_FORMAT family = DXGI_FORMAT_UNKNOWN) {
 		m_mutex.Lock();
 		EXIT_IF(m_frames.empty());
 		// A synchronized flip may need more frames than the swap chain has buffers.
@@ -126,6 +131,14 @@ public:
 			auto frame = std::make_unique<Presenter::Frame>();
 			m_free.push_back(frame.get());
 			m_frames.push_back(std::move(frame));
+		}
+		const auto compatible = std::ranges::find_if(m_free, [&](const Presenter::Frame* candidate) {
+			return candidate->image != nullptr && candidate->width == width && candidate->height == height &&
+			       candidate->format.family == family;
+		});
+		auto* frame = compatible == m_free.end() ? m_free.back() : *compatible;
+		if (compatible != m_free.end()) {
+			*compatible = m_free.back();
 		}
 		m_free.pop_back();
 		EXIT_IF(frame->busy);
@@ -425,6 +438,7 @@ public:
 		list->SetPipelineState(m_pipelines[overlay ? 1 : 0].Get());
 		list->SetGraphicsRoot32BitConstants(0, D3D12::RuntimeDataDwords, constants, 0);
 		// The base layer (the main bus) ignores alpha, as upstream's.
+		const uint32_t flags = (premultiplied ? 1u : 0u) | frame.source_flags | (overlay ? 0u : 16u);
 		list->SetGraphicsRoot32BitConstants(1, 1, &flags, 0);
 		list->SetGraphicsRootDescriptorTable(2, gpu);
 		const D3D12_VIEWPORT viewport {static_cast<float>(rect.left), static_cast<float>(rect.top), static_cast<float>(width), static_cast<float>(height),
@@ -468,6 +482,8 @@ struct Presenter::Impl {
 	}
 
 
+	// rect, else with the blitter. Not for HDR10 or linear pictures: FSR 1 has no conversion to SDR.
+		if (mode != 0 && frame.source_flags == 0 && (frame.width < width || frame.height < height)) {
 	Image& ResolveSurface(const ImageInfo& info) {
 		TextureCache::ImageDesc desc {};
 		desc.info      = info;
@@ -498,10 +514,22 @@ Presenter::~Presenter() {
 	m_impl->present_scheduler.Wait(m_impl->present_scheduler.CurrentTick() - 1);
 }
 
+Presenter::Frame& Presenter::PrepareFrame(CommandBuffer& buffer, const ImageInfo& info, uint64_t video_out_format,
 	KYTY_PROFILER_FUNCTION();
+	// No HDR output here (IsHdrSupported): an HDR10 or linear frame is converted to SDR when it is shown (FrameBlitter::Record).
 	// (No headset either: the OpenXR output is Vulkan only, and the headset port shows like the main one.)
 	EXIT_IF(buffer.IsInvalid());
+	auto frame_format = info.pixel_format;
+	switch (frame_format) {
+		case vk::Format::eR8G8B8A8Srgb: frame_format = vk::Format::eR8G8B8A8Unorm; break;
+		case vk::Format::eB8G8R8A8Srgb: frame_format = vk::Format::eB8G8R8A8Unorm; break;
+		default: break;
+	}
+	const auto        frame_info = D3D12::GetFormatInfo(frame_format);
+	auto*             frame      = m_impl->frames.Acquire(info.extent.width, info.extent.height, frame_info.family);
 	Common::LockGuard render_lock(m_impl->renderer.GetMutex());
+	auto& image = m_impl->ResolveSurface(info);
+	if (image.backing.resources.empty() || !frame_info.Supported()) {
 		// An image the backend cannot hold (an unsupported format): the frame stays black.
 		frame->blank = true;
 		frame->color = {0.0f, 0.0f, 0.0f, 1.0f};
@@ -510,12 +538,15 @@ Presenter::~Presenter() {
 	frame->Configure(m_impl->window.graphic_ctx, image.backing.extent.width, image.backing.extent.height, frame_format);
 	frame->CopyFrom(buffer, image, SurfaceView(info));
 	frame->blank  = false;
+	frame->source_flags = VideoOutSourceFlags(video_out_format);
+			                                         frame->source_flags != 0, frame->generated);
 	return *frame;
 }
 
 	KYTY_PROFILER_FUNCTION();
 	auto* frame  = m_impl->frames.Acquire();
 	frame->blank = true;
+	frame->source_flags = 0;
 	frame->color = {0.0f, 0.0f, 0.0f, opaque ? 1.0f : 0.0f};
 	return *frame;
 }

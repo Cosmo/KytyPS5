@@ -6,6 +6,7 @@
 #include "graphics/host_gpu/renderer/image/tileDispatch.h"
 #include "graphics/host_gpu/vulkanCommon.h"
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -70,6 +71,7 @@ private:
 	void Record(BufferHandle source, uint64_t source_offset, BufferHandle target,
 	            uint64_t target_offset, const Dispatch& dispatch);
 
+	std::array<std::unique_ptr<Buffer>, 2> m_scratch; // GetScratchBuffer's
 };
 
 } // namespace Libs::Graphics
