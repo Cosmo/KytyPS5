@@ -290,7 +290,8 @@ private:
 	bool                 ParseRecords(std::span<const uint8_t> data);
 	// Called every frame: takes the request of the game menu or the library.
 	void                 PrewarmTick();
-	void                 StartPrewarm(uint32_t workers = PREWARM_WORKERS);
+	// `largest_first`: the records with the most shader code first (BuildBeforeStart, where the game waits for all of them).
+	void                 StartPrewarm(uint32_t workers = PREWARM_WORKERS, bool largest_first = false);
 	void                 PrewarmWorker();
 	// Common::PipelinePrewarm::BuildBeforeStart: all described pipelines, `workers` at a time, before the game runs; returns when they are built.
 	void                 BuildBeforeStart(uint32_t workers);
@@ -310,7 +311,9 @@ private:
 	std::mutex                                         m_prewarm_mutex;
 	std::condition_variable                            m_prewarm_done;
 	std::unordered_map<std::wstring, Prewarm>          m_prewarm;
-	size_t                                             m_prewarm_next = 0; // into m_file_records
+	size_t                                             m_prewarm_next = 0;           // into m_prewarm_order
+	std::vector<size_t>                                m_prewarm_order;              // indices of m_file_records in build order
+	size_t                                             m_prewarm_largest = SIZE_MAX; // the record largest-first starts with
 	std::vector<std::thread>                           m_prewarm_threads;
 	std::atomic_bool                                   m_prewarm_stop {false};
 	std::atomic_bool                                   m_prewarm_running {false};

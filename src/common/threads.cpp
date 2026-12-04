@@ -125,6 +125,9 @@ static CONDITION_VARIABLE* ToCv(void** storage) {
 }
 
 #if defined(KYTY_PLATFORM_UWP)
+// The CPU sets ReserveAppCore gave the GPU thread (Thread::BorrowReservedCore lends them while it waits for the game's start).
+static std::vector<ULONG> g_reserved_app_core;
+
 // The console app owns three of the Series X's cores (logical processors 2-7, all its own, one L3), too few for ReserveCore's rule
 // (eight). This gives the calling thread the app's last core with its SMT sibling idle (on the console a busy sibling slowed a
 // draw-like loop 2.8-3.8 times), and the process's other threads the app's other cores. The CPU sets are read now: the console hands
@@ -170,6 +173,7 @@ static int ReserveAppCore() {
 		SetProcessDefaultCpuSets(GetCurrentProcess(), nullptr, 0);
 		return -1;
 	}
+	g_reserved_app_core = reserved;
 	return first;
 }
 #endif
@@ -355,6 +359,21 @@ int Thread::GetThreadIdUnique() {
 void Thread::RaiseCurrentPriority() {
 #if defined(KYTY_PLATFORM_UWP)
 	SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+#endif
+}
+
+bool Thread::BorrowReservedCore() {
+#if defined(KYTY_PLATFORM_UWP)
+	return !g_reserved_app_core.empty() &&
+	       SetThreadSelectedCpuSets(GetCurrentThread(), g_reserved_app_core.data(), static_cast<ULONG>(g_reserved_app_core.size())) != 0;
+#else
+	return false;
+#endif
+}
+
+void Thread::ReturnReservedCore() {
+#if defined(KYTY_PLATFORM_UWP)
+	SetThreadSelectedCpuSets(GetCurrentThread(), nullptr, 0);
 #endif
 }
 

@@ -1210,7 +1210,7 @@ void PipelineCache::BuildBeforeStart(uint32_t workers) {
 	const auto extra  = static_cast<ptrdiff_t>(workers - PREWARM_WORKERS);
 	const auto start  = GetTickCount64();
 	m_create_mutex.Widen(extra);
-	StartPrewarm(workers);
+	StartPrewarm(workers, true);
 	while (m_prewarm_running.load() && !m_prewarm_stop.load()) {
 		std::this_thread::sleep_for(std::chrono::milliseconds(50));
 	}
@@ -1218,7 +1218,7 @@ void PipelineCache::BuildBeforeStart(uint32_t workers) {
 	m_cache_file.Log("prewarm: the game started after {:.1f} s of building", static_cast<double>(GetTickCount64() - start) / 1000.0);
 }
 
-void PipelineCache::StartPrewarm(uint32_t workers) {
+void PipelineCache::StartPrewarm(uint32_t workers, bool largest_first) {
 	namespace Prewarm = Common::PipelinePrewarm;
 	if (m_prewarm_running.load()) {
 		return;
@@ -1236,7 +1236,30 @@ void PipelineCache::StartPrewarm(uint32_t workers) {
 			}
 			queued += m_prewarm.try_emplace(record.name).first->second.state == PrewarmState::Queued ? 1 : 0;
 		}
-		m_prewarm_next = 0;
+		m_prewarm_next    = 0;
+		m_prewarm_largest = SIZE_MAX;
+		m_prewarm_order.resize(m_file_records.size());
+		for (size_t i = 0; i < m_prewarm_order.size(); i++) {
+			m_prewarm_order[i] = i;
+		}
+		if (largest_first) {
+			// The game starts when the last pipeline is built, and the driver's time follows the shader code's size: on the Series X a
+			// game's largest pipeline alone took 92 s, and coming late in the file's order it made the start take 153.5 s. Begun first,
+			// it builds beside the others.
+			std::vector<uint64_t> bytes(m_file_records.size(), 0);
+			for (size_t i = 0; i < bytes.size(); i++) {
+				for (const auto shader: m_file_records[i].shaders) {
+					if (const auto found = m_blobs.find(shader); shader != 0 && found != m_blobs.end()) {
+						bytes[i] += found->second.size();
+					}
+				}
+			}
+			std::ranges::stable_sort(m_prewarm_order, [&](size_t a, size_t b) { return bytes[a] > bytes[b]; });
+			if (!m_prewarm_order.empty()) {
+				m_prewarm_largest = m_prewarm_order.front();
+				m_cache_file.Log("prewarm: the largest pipelines first (the largest has {} KB of shader code)", bytes[m_prewarm_largest] / 1024);
+			}
+		}
 	}
 	Prewarm::Detail::built  = 0;
 	Prewarm::Detail::failed = 0;
@@ -1268,11 +1291,13 @@ void PipelineCache::PrewarmWorker() {
 			paused++;
 			std::this_thread::sleep_for(std::chrono::seconds(1));
 		}
-		const PipelineRecord* record = nullptr;
+		const PipelineRecord* record  = nullptr;
+		bool                  largest = false;
 		{
 			std::lock_guard lock(m_prewarm_mutex);
-			while (record == nullptr && m_prewarm_next < m_file_records.size()) {
-				const auto& candidate = m_file_records[m_prewarm_next++];
+			while (record == nullptr && m_prewarm_next < m_prewarm_order.size()) {
+				largest               = m_prewarm_order[m_prewarm_next] == m_prewarm_largest;
+				const auto& candidate = m_file_records[m_prewarm_order[m_prewarm_next++]];
 				const auto  entry     = m_prewarm.find(candidate.name);
 				if (entry != m_prewarm.end() && entry->second.state == PrewarmState::Queued) {
 					entry->second.state = PrewarmState::Building;
@@ -1283,8 +1308,14 @@ void PipelineCache::PrewarmWorker() {
 		if (record == nullptr || m_prewarm_stop) {
 			break;
 		}
+		// The largest pipeline (built first before a game starts) compiles on the GPU thread's own core, idle until the game starts, instead
+		// of sharing a core with another build (on the Series X the largest took 92 s alone and 123 s shared).
+		const bool borrowed = largest && Common::Thread::BorrowReservedCore();
 		const auto start    = std::chrono::steady_clock::now();
 		auto*      pipeline = BuildFromRecord(*record);
+		if (borrowed) {
+			Common::Thread::ReturnReservedCore();
+		}
 		const auto us       = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
 		{
 			std::lock_guard lock(m_prewarm_mutex);

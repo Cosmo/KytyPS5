@@ -27,6 +27,10 @@ bool IsMainThread();
 void SetCurrentName(const std::string& name);
 // The UWP app: above the game's threads, for the emulator's threads they wait on. Elsewhere it does nothing.
 void RaiseCurrentPriority();
+// The Xbox: the calling thread runs on the GPU thread's own core (ReserveCoreForCurrentThread) while the GPU thread waits, as it does
+// for the pipelines built before a game starts; false where no such core is reserved. ReturnReservedCore puts the thread back.
+bool BorrowReservedCore();
+void ReturnReservedCore();
 // Unique per thread; never reused by another thread.
 int GetThreadIdUnique();
 // Gives the calling thread the host's top-ranked physical core, which other emulator threads
