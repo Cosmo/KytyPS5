@@ -7,6 +7,8 @@
 #include <fileapifromapp.h>
 #include <winrt/Windows.System.Profile.h>
 
+#include <mutex>
+
 namespace Kyty::Uwp {
 
 bool IsFile(const std::filesystem::path& path) {
@@ -128,8 +130,40 @@ uint32_t DirectWriteError(const std::filesystem::path& folder) {
 	return 0;
 }
 
+namespace {
+
+// UnreadableGameFolders' folders; CheckGameFolders runs off the UI thread too.
+std::mutex                         g_unreadable_mutex;
+std::vector<std::filesystem::path> g_unreadable;
+
+} // namespace
+
+std::vector<std::filesystem::path> UnreadableGameFolders() {
+	std::scoped_lock lock(g_unreadable_mutex);
+	return g_unreadable;
+}
+
+std::vector<std::filesystem::path> CheckGameFolders() {
+	std::vector<std::filesystem::path> unreadable;
+	for (const auto& folder: GameFolders()) {
+		if (AccessError(folder) != 0) {
+			unreadable.push_back(folder);
+		}
+	}
+	std::scoped_lock lock(g_unreadable_mutex);
+	if (unreadable != g_unreadable) {
+		Log("game folders the app can't read: %zu\n", unreadable.size());
+		for (const auto& folder: unreadable) {
+			Log("  %ls (error %lu)\n", folder.c_str(), AccessError(folder));
+		}
+		g_unreadable = unreadable;
+	}
+	return unreadable;
+}
+
 void WaitForGameFolders() {
 	const auto start = GetTickCount64();
+	std::vector<std::filesystem::path> unreadable;
 	// The folder's error once it gives access or the 2 seconds are over.
 	const auto wait = [start](const std::filesystem::path& folder) {
 		auto error = AccessError(folder);
@@ -149,7 +183,12 @@ void WaitForGameFolders() {
 	for (const auto& folder: GameFolders()) {
 		if (const auto error = wait(folder); error != 0) {
 			Log("cannot open game folder %ls (error %lu): its games cannot be started\n", folder.c_str(), error);
+			unreadable.push_back(folder);
 		}
+	}
+	{
+		std::scoped_lock lock(g_unreadable_mutex);
+		g_unreadable = std::move(unreadable);
 	}
 	if (const auto settings = LoadSettings(); !settings.user_data_path.empty()) {
 		if (const auto error = wait(settings.user_data_path); error != 0) {

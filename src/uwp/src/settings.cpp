@@ -74,6 +74,7 @@ AppSettings LoadSettings() {
 	read("audio_output", settings.audio_output);
 	read("audio_3d", settings.audio_3d);
 	read("home_screen_music", settings.home_screen_music);
+	read("check_for_updates", settings.check_for_updates);
 	read("controller_vibration", settings.controller_vibration);
 	read("controller_speaker_volume", settings.controller_speaker_volume);
 	read("trophy_notifications", settings.trophy_notifications);
@@ -186,6 +187,7 @@ void SaveSettings(const AppSettings& settings) {
 	json["audio_output"]     = settings.audio_output;
 	json["audio_3d"]         = settings.audio_3d;
 	json["home_screen_music"] = settings.home_screen_music;
+	json["check_for_updates"] = settings.check_for_updates;
 	json["controller_vibration"]      = settings.controller_vibration;
 	json["controller_speaker_volume"] = settings.controller_speaker_volume;
 	json["trophy_notifications"]   = settings.trophy_notifications;
@@ -272,6 +274,24 @@ std::filesystem::path ShaderCacheFolder(const AppSettings& settings) {
 	return (settings.shader_cache_path.empty() ? LocalStateFolder() : settings.shader_cache_path) / L"_PipelineCache";
 }
 
+std::vector<std::filesystem::path> CompiledShaderFiles(const AppSettings& settings) {
+	auto folders = std::vector<std::filesystem::path> {ShaderCacheFolder(settings), LocalStateFolder() / L"_PipelineCache"};
+	if (folders[0] == folders[1]) {
+		folders.pop_back();
+	}
+	std::vector<std::filesystem::path> files;
+	for (const auto& folder: folders) {
+		std::error_code error;
+		for (const auto& entry: std::filesystem::directory_iterator(folder, error)) {
+			std::error_code file_error;
+			if (entry.is_regular_file(file_error)) {
+				files.push_back(entry.path());
+			}
+		}
+	}
+	return files;
+}
+
 std::vector<std::filesystem::path> GameFolders() {
 	std::vector<std::filesystem::path> folders;
 
@@ -322,6 +342,37 @@ bool OverlayShown() {
 void SetOverlayShown(bool shown) {
 	auto state       = ReadAppState();
 	state["overlay"] = shown;
+	WriteAppState(state);
+}
+
+bool UpdateNoteOpen(const std::string& version, bool compiled_shaders) {
+	auto       state = ReadAppState();
+	const auto last  = state.find("version");
+	if (last == state.end() || !last->is_string() || last->get<std::string>() != version) {
+		// The first start of this version: the compiled shaders there are from an earlier one. Before this note, no version was noted.
+		state["version"]     = version;
+		state["update_note"] = compiled_shaders;
+		WriteAppState(state);
+	}
+	const auto note = state.find("update_note");
+	return compiled_shaders && note != state.end() && note->is_boolean() && note->get<bool>();
+}
+
+void CloseUpdateNote() {
+	auto state           = ReadAppState();
+	state["update_note"] = false;
+	WriteAppState(state);
+}
+
+bool NewVersionNoteClosed(const std::string& version) {
+	const auto state  = ReadAppState();
+	const auto closed = state.find("new_version_note_closed");
+	return closed != state.end() && closed->is_string() && closed->get<std::string>() == version;
+}
+
+void CloseNewVersionNote(const std::string& version) {
+	auto state                       = ReadAppState();
+	state["new_version_note_closed"] = version;
 	WriteAppState(state);
 }
 

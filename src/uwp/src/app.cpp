@@ -1028,7 +1028,19 @@ xaml::UIElement CreateTitlePage(std::string title_id) {
 	                         [title_id] { return CreateTitlePage(title_id); });
 }
 
-xaml::UIElement CreateLibraryPage(bool scan = false, const std::filesystem::path& select = {}) {
+xaml::UIElement CreateLibraryPage(bool scan = false, const std::filesystem::path& select = {});
+
+// Controllers (the library's controller button), back to the library; its Connected card opens Settings › Controller › Players, and B there
+// comes back here.
+void ShowControllers() {
+	xaml::Window::Current().Content(CreateControllersPage([] { xaml::Window::Current().Content(CreateLibraryPage()); },
+	                                                      [] {
+		                                                      xaml::Window::Current().Content(
+		                                                          CreateSettingsPage([](bool) { ShowControllers(); }, SettingsStart::Players));
+	                                                      }));
+}
+
+xaml::UIElement CreateLibraryPage(bool scan, const std::filesystem::path& select) {
 	LauncherActions actions;
 	actions.play = [](const GameEntry& game, const std::string& activity) {
 		SetLastPlayed(game.title_id);
@@ -1043,9 +1055,7 @@ xaml::UIElement CreateLibraryPage(bool scan = false, const std::filesystem::path
 	actions.open_trophies = [] {
 		xaml::Window::Current().Content(CreateTrophiesPage([] { xaml::Window::Current().Content(CreateLibraryPage()); }));
 	};
-	actions.open_controls = [] {
-		xaml::Window::Current().Content(CreateControlsPage([] { xaml::Window::Current().Content(CreateLibraryPage()); }));
-	};
+	actions.open_controls = [] { ShowControllers(); };
 	actions.open_cheats = [](const GameEntry& game) {
 		// Back at the game the cheats are for, not the one played last.
 		xaml::Window::Current().Content(

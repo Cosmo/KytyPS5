@@ -45,6 +45,7 @@ struct AppSettings {
 	uint32_t                           audio_output     = 0; // the audio device games see: 0 TV, 1 AV amplifier, 2 sound bar, 3 headphones (Config::AudioOutput)
 	bool                               audio_3d         = false; // games may use PS5 3D audio (upstream's --audio-3d, Config::Audio3dEnabled)
 	bool                               home_screen_music = true; // a game's music in the library while its cover has the focus (titleMusic.h)
+	bool                               check_for_updates = true; // the library asks GitHub for a newer release once per app start (updateCheck.h)
 	bool                               trophy_notifications = true; // a notification for each trophy earned (Config::trophy_enabled)
 	bool                               network_connected    = false; // games see the device's network connection (Config::network_connected)
 	bool                               emulate_psn          = false; // games see a PSN sign-in (upstream's --emulate-psn, Config::psn_emulation_enabled)
@@ -206,6 +207,9 @@ void                      SaveSettings(const AppSettings& settings);
 // The folder of the games' compiled shaders and pipelines (a file or two per game, named after its title ID): _PipelineCache in
 // AppSettings::shader_cache_path, or in LocalState when none is set.
 [[nodiscard]] std::filesystem::path ShaderCacheFolder(const AppSettings& settings);
+// The files of the games' compiled shaders: in ShaderCacheFolder, and in LocalState's _PipelineCache, where a game keeps them when the chosen
+// folder can't be written as it starts.
+[[nodiscard]] std::vector<std::filesystem::path> CompiledShaderFiles(const AppSettings& settings);
 
 // The folders games are searched in: LocalState\Games, then AppSettings::game_folders.
 [[nodiscard]] std::vector<std::filesystem::path> GameFolders();
@@ -217,6 +221,14 @@ void                      SaveSettings(const AppSettings& settings);
 void                      SetLastPlayed(const std::string& title_id);
 [[nodiscard]] bool        OverlayShown();
 void                      SetOverlayShown(bool shown);
+
+// The launcher's note after an update, which offers to delete the compiled shaders of earlier versions. Notes the app's version: when it
+// changed while compiled shaders were there, the note shows until it is closed. Nothing on a first install, which has no compiled shaders.
+[[nodiscard]] bool UpdateNoteOpen(const std::string& version, bool compiled_shaders);
+void               CloseUpdateNote();
+// The launcher's note about a newer release: the version whose note was closed shows no note again; a later one does.
+[[nodiscard]] bool NewVersionNoteClosed(const std::string& version);
+void               CloseNewVersionNote(const std::string& version);
 
 // Games hidden from the launcher (by folder) until the next scan.
 [[nodiscard]] std::vector<std::filesystem::path> HiddenGames();

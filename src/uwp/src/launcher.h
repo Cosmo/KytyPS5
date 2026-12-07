@@ -20,7 +20,7 @@ struct LauncherActions {
 	std::function<void(const GameEntry&, const std::string&)> play;
 	std::function<void()>                 open_settings; // the View button or the gear button
 	std::function<void()>                 open_trophies; // the trophy button left of the gear
-	std::function<void()>                 open_controls; // the controller button, the first of them
+	std::function<void()>                 open_controls; // the controller button (how many are connected), the first of them
 	std::function<void(const GameEntry&)> open_cheats;   // a game's options: Cheats
 };
 // `scan`: scan the game folders first (as Y does), for when they changed. `select`: the folder of the game to select (the one whose page

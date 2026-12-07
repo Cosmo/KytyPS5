@@ -214,7 +214,11 @@ constexpr wchar_t SettingsMarkup[] = LR"xaml(
               <TextBlock x:Name="ShaderCachePath" TextWrapping="Wrap" />
               <TextBlock x:Name="ShaderCacheStatus" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
             </StackPanel>
-            <DropDownButton x:Name="ChooseShaderCache" Content="Choose folder" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <DropDownButton x:Name="ChooseShaderCache" Content="Choose folder" />
+              <Button x:Name="RemoveShaders" Content="Delete compiled shaders" />
+            </StackPanel>
+            <TextBlock x:Name="RemoveShadersStatus" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Visibility="Collapsed" />
             <!-- Where the logs and frame dumps go, as the data folder's row (shown where a folder can be chosen for them). -->
             <StackPanel x:Name="Logs" Spacing="12" Visibility="Collapsed">
               <TextBlock Text="Logs and dumps" Style="{StaticResource BodyTextBlockStyle}" Margin="0,24,0,-8" />
@@ -235,8 +239,6 @@ constexpr wchar_t SettingsMarkup[] = LR"xaml(
             <StackPanel x:Name="DiagnosticsGroup" Width="219" Spacing="8" />
             <StackPanel Width="219" Spacing="8">
               <StackPanel x:Name="TestingGroup" Spacing="8" />
-              <Button x:Name="RemoveShaders" Content="Remove compiled shaders" HorizontalAlignment="Stretch" Margin="0,8,0,0" />
-              <TextBlock x:Name="RemoveShadersStatus" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
               <Button x:Name="ResetTrophies" Content="Reset all trophies" HorizontalAlignment="Stretch" Margin="0,8,0,0" />
               <TextBlock x:Name="ResetTrophiesStatus" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
             </StackPanel>
@@ -284,6 +286,9 @@ struct SettingsState {
 	bool folders_changed = false;
 	bool left = false;
 	std::function<void(bool)> back;
+	// Opened at Players (SettingsStart::Players): open_players shows it once the page is loaded, and B from it leaves the page.
+	bool                  players_only = false;
+	std::function<void()> open_players;
 	winrt::weak_ref<xaml::Controls::StackPanel> folders;
 	// Back for the Development Files panel while it shows (ShowDevelopmentFilesPanel); false once it went.
 	std::function<bool()> folder_back;
@@ -442,10 +447,11 @@ std::vector<std::wstring> Percentages() {
 
 } // namespace
 
-xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> back) {
-	auto page       = xaml::Markup::XamlReader::Load(SettingsMarkup).as<xaml::Controls::Grid>();
-	auto state      = std::make_shared<SettingsState>();
-	state->back     = std::move(back);
+xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> back, SettingsStart start) {
+	auto page           = xaml::Markup::XamlReader::Load(SettingsMarkup).as<xaml::Controls::Grid>();
+	auto state          = std::make_shared<SettingsState>();
+	state->back         = std::move(back);
+	state->players_only = start == SettingsStart::Players;
 	state->folders  = winrt::make_weak(page.FindName(L"Folders").as<xaml::Controls::StackPanel>());
 	auto& settings  = state->settings;
 	const auto save = [state] { SaveSettings(state->settings); };
@@ -609,6 +615,7 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 			(*show)(which);
 		}
 	};
+	state->open_players = [open_page] { open_page(ControllerPage::Players); };
 	const auto entries = panel(L"Controller");
 	// The entries have no text, as the Xbox's: their names say where they go (the focus on one clears the text column).
 	const auto add_entry = [&entries, &explanation](xaml::Controls::Button const& entry) {
@@ -764,6 +771,13 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 			FocusFirst(columns, L"servers");
 			return;
 		}
+		if (state->players_only) {
+			if (!state->left) {
+				state->left = true;
+				state->back(state->folders_changed);
+			}
+			return;
+		}
 		columns.Children().Clear();
 		detail_text.Children().Clear();
 		detail.Visibility(xaml::Visibility::Collapsed);
@@ -835,6 +849,13 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		    save();
 	    },
 	    {L"Plays a game's music in the library while its cover has the focus, in games that have it."});
+	AddSwitch(
+	    panel(L"System"), explanation, L"Check for updates", settings.check_for_updates,
+	    [state, save](bool on) {
+		    state->settings.check_for_updates = on;
+		    save();
+	    },
+	    {L"When the app starts, it checks GitHub for a newer version and shows it in the library."});
 	AddSwitch(
 	    panel(L"System"), explanation, L"Trophy notifications", settings.trophy_notifications,
 	    [state, save](bool on) {
@@ -1125,6 +1146,26 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 	         L"Compiled shaders in the old folder stay there. Games build theirs again in the new folder.",
 	         std::wstring(L"If the folder can't be written when a game starts, that game uses ") +
 	             (IsXbox() ? L"internal storage." : L"the default folder.")});
+	// The games' compiled shaders (CompiledShaderFiles, a file or two per game): each game compiles them afresh on its next start.
+	auto remove_shaders_status = page.FindName(L"RemoveShadersStatus").as<xaml::Controls::TextBlock>();
+	auto remove_shaders        = page.FindName(L"RemoveShaders").as<xaml::Controls::Button>();
+	Explain(remove_shaders, explanation, {L"Deletes the compiled shaders of all games.", L"Each game compiles them again on its next start."});
+	remove_shaders.Click([remove_shaders_status, state](auto const&, auto const&) {
+		uint64_t files = 0;
+		uint64_t bytes = 0;
+		for (const auto& file: CompiledShaderFiles(state->settings)) {
+			std::error_code error;
+			const auto      size = std::filesystem::file_size(file, error);
+			if (std::filesystem::remove(file, error)) {
+				files++;
+				bytes += size == static_cast<uintmax_t>(-1) ? 0 : size;
+			}
+		}
+		remove_shaders_status.Text(files == 0 ? std::wstring(L"No compiled shaders to delete")
+		                                      : L"Deleted " + std::to_wstring(files) + (files == 1 ? L" file (" : L" files (") +
+		                                            std::to_wstring((bytes + (1u << 20u) - 1) >> 20u) + L" MB)");
+		remove_shaders_status.Visibility(xaml::Visibility::Visible);
+	});
 
 	// Logs and dumps, written with the C library, which reaches only folders that grant apps access themselves: on a PC, the picker's choice
 	// (the row says when it needs that access); on the Xbox, Development Files, as the picker there only reaches USB drives, which it can't.
@@ -1341,25 +1382,6 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 		    place_entries(on);
 	    },
 	    {L"Adds Remote Controllers: controllers that a DSU-compatible app on your PC or phone shares over your network. Still being tested."});
-	// The games' compiled shaders (ShaderCacheFolder, a file or two per game): each game compiles them afresh on its next start.
-	auto remove_shaders_status = page.FindName(L"RemoveShadersStatus").as<xaml::Controls::TextBlock>();
-	auto remove_shaders        = page.FindName(L"RemoveShaders").as<xaml::Controls::Button>();
-	Explain(remove_shaders, explanation, {L"Deletes the compiled shaders of all games.", L"Each game compiles them again on its next start."});
-	remove_shaders.Click([remove_shaders_status, state](auto const&, auto const&) {
-		std::error_code error;
-		uint64_t        files = 0;
-		uint64_t        bytes = 0;
-		for (const auto& entry: std::filesystem::directory_iterator(ShaderCacheFolder(state->settings), error)) {
-			const auto size = entry.is_regular_file(error) ? entry.file_size(error) : 0;
-			if (std::filesystem::remove(entry.path(), error)) {
-				files++;
-				bytes += size;
-			}
-		}
-		remove_shaders_status.Text(files == 0 ? std::wstring(L"No compiled shaders to remove")
-		                                      : L"Removed " + std::to_wstring(files) + (files == 1 ? L" file (" : L" files (") +
-		                                            std::to_wstring((bytes + (1u << 20u) - 1) >> 20u) + L" MB)");
-	});
 	// The trophies earned in all games, after the player confirms (Cancel has the focus).
 	auto reset_trophies_status = page.FindName(L"ResetTrophiesStatus").as<xaml::Controls::TextBlock>();
 	auto reset_trophies        = page.FindName(L"ResetTrophies").as<xaml::Controls::Button>();
@@ -1460,7 +1482,9 @@ xaml::UIElement CreateSettingsPage(std::function<void(bool folders_changed)> bac
 			args.Handled(true);
 			leave();
 		});
-		if (const auto control = state->return_focus.get()) {
+		if (state->players_only && state->pages.empty() && !state->left) {
+			state->open_players();
+		} else if (const auto control = state->return_focus.get()) {
 			control.Focus(xaml::FocusState::Keyboard);
 			state->return_focus = {};
 		} else {

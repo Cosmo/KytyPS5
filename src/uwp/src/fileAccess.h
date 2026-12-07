@@ -32,6 +32,12 @@ namespace Kyty::Uwp {
 // a starting app access to its USB drives a few hundred milliseconds late. The log says when it
 // waits and for how long, and names a folder that still cannot be opened.
 void WaitForGameFolders();
+// The game folders the app could not read at the last check: WaitForGameFolders at app start, then CheckGameFolders. The library takes them
+// from here instead of checking each time it shows (the Xbox may refuse its drives for a moment then).
+[[nodiscard]] std::vector<std::filesystem::path> UnreadableGameFolders();
+// Checks the game folders now (one try each; the library's scan, and its note while it shows), keeps the result for UnreadableGameFolders and
+// returns it. The log says when the result changes.
+std::vector<std::filesystem::path> CheckGameFolders();
 // Whether the app runs on an Xbox, where game folders are on a drive set up on a PC.
 [[nodiscard]] bool IsXbox();
 // The command that gives UWP apps (ALL APPLICATION PACKAGES) read access to `folder`, or write

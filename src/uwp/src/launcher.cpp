@@ -9,17 +9,19 @@
 #include "input.h"
 #include "settings.h"
 #include "titleMusic.h"
+#include "updateCheck.h"
 #include "xboxLook.h"
 
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
+#include <winrt/Windows.ApplicationModel.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.Text.h>
-#include <winrt/Windows.UI.Xaml.Automation.h>
 #include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
+#include <winrt/Windows.UI.Xaml.Documents.h>
 #include <winrt/Windows.UI.Xaml.Input.h>
 #include <winrt/Windows.UI.Xaml.Markup.h>
 #include <winrt/Windows.UI.Xaml.Media.Imaging.h>
@@ -32,7 +34,9 @@
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Kyty::Uwp {
@@ -98,6 +102,142 @@ constexpr wchar_t LauncherMarkup[] = LR"xaml(
         </Setter.Value>
       </Setter>
     </Style>
+    <!-- A note card (AddNote): WinUI 2.8's InfoBar template (its brushes, icon, texts and close button), except that its background fills the
+         card's height and the action sits in a row at the bottom, so that cards side by side have their actions in line. -->
+    <Style x:Key="NoteCardStyle" TargetType="muxc:InfoBar">
+      <Setter Property="IsTabStop" Value="False" />
+      <Setter Property="CloseButtonStyle" Value="{StaticResource InfoBarCloseButtonStyle}" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="{ThemeResource InfoBarBorderBrush}" />
+      <Setter Property="BorderThickness" Value="{ThemeResource InfoBarBorderThickness}" />
+      <Setter Property="AutomationProperties.LandmarkType" Value="Custom" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="muxc:InfoBar">
+            <!-- Rounded as the library's covers and badges (4). -->
+            <Border x:Name="ContentRoot" Background="{ThemeResource InfoBarInformationalSeverityBackgroundBrush}" CornerRadius="4"
+                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+              <VisualStateManager.VisualStateGroups>
+                <VisualStateGroup x:Name="SeverityLevels">
+                  <VisualState x:Name="Informational" />
+                  <VisualState x:Name="Error">
+                    <VisualState.Setters>
+                      <Setter Target="ContentRoot.Background" Value="{ThemeResource InfoBarErrorSeverityBackgroundBrush}" />
+                      <Setter Target="IconBackground.Foreground" Value="{ThemeResource InfoBarErrorSeverityIconBackground}" />
+                      <Setter Target="StandardIcon.Text" Value="{StaticResource InfoBarErrorIconGlyph}" />
+                      <Setter Target="StandardIcon.Foreground" Value="{ThemeResource InfoBarErrorSeverityIconForeground}" />
+                    </VisualState.Setters>
+                  </VisualState>
+                  <VisualState x:Name="Warning">
+                    <VisualState.Setters>
+                      <Setter Target="ContentRoot.Background" Value="{ThemeResource InfoBarWarningSeverityBackgroundBrush}" />
+                      <Setter Target="IconBackground.Foreground" Value="{ThemeResource InfoBarWarningSeverityIconBackground}" />
+                      <Setter Target="StandardIcon.Text" Value="{StaticResource InfoBarWarningIconGlyph}" />
+                      <Setter Target="StandardIcon.Foreground" Value="{ThemeResource InfoBarWarningSeverityIconForeground}" />
+                    </VisualState.Setters>
+                  </VisualState>
+                  <VisualState x:Name="Success">
+                    <VisualState.Setters>
+                      <Setter Target="ContentRoot.Background" Value="{ThemeResource InfoBarSuccessSeverityBackgroundBrush}" />
+                      <Setter Target="IconBackground.Foreground" Value="{ThemeResource InfoBarSuccessSeverityIconBackground}" />
+                      <Setter Target="StandardIcon.Text" Value="{StaticResource InfoBarSuccessIconGlyph}" />
+                      <Setter Target="StandardIcon.Foreground" Value="{ThemeResource InfoBarSuccessSeverityIconForeground}" />
+                    </VisualState.Setters>
+                  </VisualState>
+                </VisualStateGroup>
+                <VisualStateGroup x:Name="IconStates">
+                  <VisualState x:Name="StandardIconVisible">
+                    <VisualState.Setters>
+                      <Setter Target="StandardIconArea.Visibility" Value="Visible" />
+                    </VisualState.Setters>
+                  </VisualState>
+                  <VisualState x:Name="UserIconVisible" />
+                  <VisualState x:Name="NoIconVisible" />
+                </VisualStateGroup>
+                <VisualStateGroup>
+                  <VisualState x:Name="CloseButtonVisible" />
+                  <VisualState x:Name="CloseButtonCollapsed">
+                    <VisualState.Setters>
+                      <Setter Target="CloseButton.Visibility" Value="Collapsed" />
+                    </VisualState.Setters>
+                  </VisualState>
+                </VisualStateGroup>
+                <VisualStateGroup x:Name="InfoBarVisibility">
+                  <VisualState x:Name="InfoBarVisible" />
+                  <VisualState x:Name="InfoBarCollapsed">
+                    <VisualState.Setters>
+                      <Setter Target="ContentRoot.Visibility" Value="Collapsed" />
+                    </VisualState.Setters>
+                  </VisualState>
+                </VisualStateGroup>
+              </VisualStateManager.VisualStateGroups>
+              <Grid Background="{TemplateBinding Background}" Padding="{StaticResource InfoBarContentRootPadding}">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto" />
+                  <RowDefinition Height="*" />
+                  <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid x:Name="StandardIconArea" Grid.RowSpan="3" Visibility="Collapsed">
+                  <TextBlock x:Name="IconBackground" VerticalAlignment="Top" Margin="{StaticResource InfoBarIconMargin}"
+                             FontSize="{StaticResource InfoBarIconFontSize}" Text="{StaticResource InfoBarIconBackgroundGlyph}"
+                             Foreground="{ThemeResource InfoBarInformationalSeverityIconBackground}" FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                             AutomationProperties.AccessibilityView="Raw" />
+                  <TextBlock x:Name="StandardIcon" VerticalAlignment="Top" Margin="{StaticResource InfoBarIconMargin}"
+                             FontSize="{StaticResource InfoBarIconFontSize}" Text="{StaticResource InfoBarInformationalIconGlyph}"
+                             Foreground="{ThemeResource InfoBarInformationalSeverityIconForeground}" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                </Grid>
+                <TextBlock x:Name="Title" Grid.Column="1" Margin="0,14,16,0" Text="{TemplateBinding Title}" Foreground="{ThemeResource InfoBarTitleForeground}"
+                           TextWrapping="WrapWholeWords" FontWeight="{StaticResource InfoBarTitleFontWeight}" FontSize="{StaticResource InfoBarTitleFontSize}" />
+                <TextBlock x:Name="Message" Grid.Column="1" Grid.Row="1" Margin="0,4,16,0" Text="{TemplateBinding Message}"
+                           Foreground="{ThemeResource InfoBarMessageForeground}" TextWrapping="WrapWholeWords"
+                           FontWeight="{StaticResource InfoBarMessageFontWeight}" FontSize="{StaticResource InfoBarMessageFontSize}" />
+                <ContentPresenter Grid.Column="1" Grid.Row="2" Margin="0,12,16,18" HorizontalAlignment="Left" Content="{TemplateBinding ActionButton}">
+                  <ContentPresenter.Resources>
+                    <Style TargetType="HyperlinkButton" BasedOn="{StaticResource DefaultHyperlinkButtonStyle}">
+                      <Setter Property="Margin" Value="{StaticResource InfoBarHyperlinkButtonMargin}" />
+                      <Setter Property="Foreground" Value="{ThemeResource InfoBarHyperlinkButtonForeground}" />
+                    </Style>
+                  </ContentPresenter.Resources>
+                </ContentPresenter>
+                <!-- Over all three rows, so that its height doesn't push the message down from the title. -->
+                <Button Name="CloseButton" Grid.Column="2" Grid.RowSpan="3" Command="{TemplateBinding CloseButtonCommand}"
+                        CommandParameter="{TemplateBinding CloseButtonCommandParameter}" Style="{TemplateBinding CloseButtonStyle}">
+                  <Button.Resources>
+                    <ResourceDictionary>
+                      <ResourceDictionary.ThemeDictionaries>
+                        <ResourceDictionary x:Key="Default">
+                          <StaticResource x:Key="ButtonBackground" ResourceKey="AppBarButtonBackground" />
+                          <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="AppBarButtonBackgroundPointerOver" />
+                          <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="AppBarButtonBackgroundPressed" />
+                          <StaticResource x:Key="ButtonBackgroundDisabled" ResourceKey="AppBarButtonBackgroundDisabled" />
+                          <StaticResource x:Key="ButtonForeground" ResourceKey="AppBarButtonForeground" />
+                          <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="AppBarButtonForegroundPointerOver" />
+                          <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="AppBarButtonForegroundPressed" />
+                          <StaticResource x:Key="ButtonForegroundDisabled" ResourceKey="AppBarButtonForegroundDisabled" />
+                          <StaticResource x:Key="ButtonBorderBrush" ResourceKey="AppBarButtonBorderBrush" />
+                          <StaticResource x:Key="ButtonBorderBrushPointerOver" ResourceKey="AppBarButtonBorderBrushPointerOver" />
+                          <StaticResource x:Key="ButtonBorderBrushPressed" ResourceKey="AppBarButtonBorderBrushPressed" />
+                          <StaticResource x:Key="ButtonBorderBrushDisabled" ResourceKey="AppBarButtonBorderBrushDisabled" />
+                        </ResourceDictionary>
+                      </ResourceDictionary.ThemeDictionaries>
+                    </ResourceDictionary>
+                  </Button.Resources>
+                  <Viewbox Width="{StaticResource InfoBarCloseButtonGlyphSize}" Height="{StaticResource InfoBarCloseButtonGlyphSize}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <SymbolIcon Symbol="{StaticResource InfoBarCloseButtonSymbol}" />
+                  </Viewbox>
+                </Button>
+              </Grid>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
   </Grid.Resources>
 
   <!-- The selected game's background, cross-faded, shaded toward the text. -->
@@ -127,12 +267,18 @@ constexpr wchar_t LauncherMarkup[] = LR"xaml(
 
   <!-- In effective pixels, which the system scales per device (a TV gets the "10-foot" size); a
        larger window gives more room, not larger text. -->
+    <!-- As the other pages: the content, then the hint bar in a row of its own, always at the bottom of the screen; content that doesn't fit
+         is cut at the bar, never pushes it off the screen. -->
     <Grid x:Name="Layout" Padding="0,40,0,32" XYFocusKeyboardNavigation="Enabled">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+      <Grid x:Name="Content">
       <Grid.RowDefinitions>
         <RowDefinition Height="Auto" />
         <RowDefinition Height="Auto" />
         <RowDefinition Height="*" />
-        <RowDefinition Height="Auto" />
         <RowDefinition Height="Auto" />
         <RowDefinition Height="Auto" />
       </Grid.RowDefinitions>
@@ -143,55 +289,46 @@ constexpr wchar_t LauncherMarkup[] = LR"xaml(
           <TextBlock x:Name="Count" Style="{StaticResource BodyTextBlockStyle}"
                      Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}" />
         </StackPanel>
-        <StackPanel HorizontalAlignment="Right" Spacing="16">
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="4">
-            <!-- A controller, drawn like the trophy cup: how the Xbox controller plays a PS5 game. -->
-            <Button x:Name="ControlsButton" Background="Transparent" BorderThickness="0" Padding="8"
-                    ToolTipService.ToolTip="Button layout" AutomationProperties.Name="Button layout">
-              <Viewbox Width="20" Height="20">
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Spacing="4">
+          <!-- A controller, drawn like the trophy cup, and how many are connected: opens Controllers (the controllers, and how they play a PS5
+               game). -->
+          <Button x:Name="ControlsButton" Background="Transparent" BorderThickness="0" Padding="8"
+                  ToolTipService.ToolTip="Controllers">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Viewbox Width="20" Height="20" VerticalAlignment="Center">
                 <Canvas Width="24" Height="24">
                   <Path Stroke="{ThemeResource SystemControlForegroundBaseHighBrush}" StrokeThickness="1.5"
                         StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                         Data="M7.5,6.5 H16.5 C19.6,6.5 21.4,9.1 21.9,12.7 L22.4,16.3 C22.7,18.5 20.6,20 18.8,18.8 L15.8,16 H8.2 L5.2,18.8 C3.4,20 1.3,18.5 1.6,16.3 L2.1,12.7 C2.6,9.1 4.4,6.5 7.5,6.5 Z M7.5,9.7 V13.3 M5.7,11.5 H9.3 M15.4,10.6 A0.8,0.8 0 1 0 17,10.6 A0.8,0.8 0 1 0 15.4,10.6 Z M17.4,12.6 A0.8,0.8 0 1 0 19,12.6 A0.8,0.8 0 1 0 17.4,12.6 Z" />
                 </Canvas>
               </Viewbox>
-            </Button>
-            <!-- A trophy cup, drawn in the gear's outline style (the icon fonts differ between a PC and the Xbox). -->
-            <Button x:Name="TrophiesButton" Background="Transparent" BorderThickness="0" Padding="8"
-                    ToolTipService.ToolTip="Trophies" AutomationProperties.Name="Trophies">
-              <Viewbox Width="20" Height="20">
-                <Canvas Width="24" Height="24">
-                  <Path Stroke="{ThemeResource SystemControlForegroundBaseHighBrush}" StrokeThickness="1.5"
-                        StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                        Data="M7,3.5 H17 V9 A5,5 0 0 1 7,9 Z M7,5 H4.5 V6.5 A3,3 0 0 0 7.6,9.6 M17,5 H19.5 V6.5 A3,3 0 0 1 16.4,9.6 M12,14 V17.5 M9,17.5 H15 V20.5 H9 Z" />
-                </Canvas>
-              </Viewbox>
-            </Button>
-            <Button x:Name="SettingsButton" Background="Transparent" BorderThickness="0" Padding="8"
-                    ToolTipService.ToolTip="Settings" AutomationProperties.Name="Settings">
-              <SymbolIcon Symbol="Setting" />
-            </Button>
-          </StackPanel>
-          <!-- The connected controllers: a dot marks the one used last, then its number, the controller symbol and its name, in columns. -->
-          <Grid x:Name="Controllers" HorizontalAlignment="Right" ColumnSpacing="8" RowSpacing="4">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="Auto" />
-              <ColumnDefinition Width="Auto" />
-              <ColumnDefinition Width="Auto" />
-              <ColumnDefinition Width="Auto" />
-              <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-          </Grid>
+              <TextBlock x:Name="ControllerCount" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <!-- A trophy cup, drawn in the gear's outline style (the icon fonts differ between a PC and the Xbox). -->
+          <Button x:Name="TrophiesButton" Background="Transparent" BorderThickness="0" Padding="8"
+                  ToolTipService.ToolTip="Trophies" AutomationProperties.Name="Trophies">
+            <Viewbox Width="20" Height="20">
+              <Canvas Width="24" Height="24">
+                <Path Stroke="{ThemeResource SystemControlForegroundBaseHighBrush}" StrokeThickness="1.5"
+                      StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Data="M7,3.5 H17 V9 A5,5 0 0 1 7,9 Z M7,5 H4.5 V6.5 A3,3 0 0 0 7.6,9.6 M17,5 H19.5 V6.5 A3,3 0 0 1 16.4,9.6 M12,14 V17.5 M9,17.5 H15 V20.5 H9 Z" />
+              </Canvas>
+            </Viewbox>
+          </Button>
+          <Button x:Name="SettingsButton" Background="Transparent" BorderThickness="0" Padding="8"
+                  ToolTipService.ToolTip="Settings" AutomationProperties.Name="Settings">
+            <SymbolIcon Symbol="Setting" />
+          </Button>
         </StackPanel>
       </Grid>
 
-      <StackPanel x:Name="Unreadable" Grid.Row="1" Margin="48,16,48,0" MaxWidth="760" HorizontalAlignment="Left"
-                  Spacing="8" Visibility="Collapsed">
-        <muxc:InfoBar x:Name="UnreadableInfo" IsOpen="True" IsClosable="False" Severity="Warning"
-                      Title="Some game folders can't be read" />
-        <TextBox x:Name="Commands" IsReadOnly="True" IsTabStop="False" FontFamily="Consolas" FontSize="12"
-                 TextWrapping="Wrap" AcceptsReturn="True" />
-      </StackPanel>
+      <!-- Notes above the games, as cards in a row that scrolls sideways, most severe first: game folders the app can't read, the compiled
+           shaders after an update, a newer version. The cards have one size (AddNote); a longer text opens from a card's link. -->
+      <ScrollViewer x:Name="NotesRow" Grid.Row="1" Visibility="Collapsed" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden"
+                    VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" IsTabStop="False">
+        <StackPanel x:Name="Notes" Orientation="Horizontal" Spacing="24" Padding="48,16,48,0" />
+      </ScrollViewer>
 
       <StackPanel x:Name="Empty" Grid.Row="2" Margin="48,0" VerticalAlignment="Center" MaxWidth="640"
                   HorizontalAlignment="Left" Spacing="8" Visibility="Collapsed">
@@ -213,7 +350,9 @@ constexpr wchar_t LauncherMarkup[] = LR"xaml(
                     XYFocusKeyboardNavigation="Enabled" />
       </ScrollViewer>
 
-      <Border x:Name="Hints" Grid.Row="5" Style="{StaticResource HintBarStyle}" Margin="48,16,48,0" />
+      </Grid>
+
+      <Border x:Name="Hints" Grid.Row="1" Style="{StaticResource HintBarStyle}" Margin="48,16,48,0" />
     </Grid>
 
   <!-- A game's options (Menu button, right click), in the system's look: its details, the pipeline mode, play, an activity, cheats, hide. -->
@@ -286,6 +425,21 @@ constexpr wchar_t LauncherMarkup[] = LR"xaml(
         </ListView>
         <Border x:Name="OptionsLevelHints" Grid.Row="2" Style="{StaticResource HintBarStyle}" />
       </Grid>
+      <!-- A note's full text (a card's link): its title, the text, and B to go back. -->
+      <Grid x:Name="NoteText" Visibility="Collapsed">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="*" />
+          <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <TextBlock x:Name="NoteTextTitle" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap" Margin="0,0,0,16" />
+        <ScrollViewer x:Name="NoteTextScroll" Grid.Row="1" IsTabStop="True" UseSystemFocusVisuals="False"
+                      VerticalScrollMode="Enabled" VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel x:Name="NoteTextRows" Spacing="8" Padding="0,0,12,16" />
+        </ScrollViewer>
+        <Border x:Name="NoteTextHints" Grid.Row="2" Margin="0,16,0,0" Style="{StaticResource HintBarStyle}" />
+      </Grid>
     </Grid>
     <Grid x:Name="Details" Visibility="Collapsed" Padding="48,40,48,32"
           Background="{ThemeResource SystemControlBackgroundChromeMediumLowBrush}">
@@ -322,10 +476,16 @@ struct Launcher {
 	xaml::Controls::StackPanel               covers {nullptr};
 	xaml::Controls::Grid                     page {nullptr};
 	xaml::Controls::Button                   settings_button {nullptr};
-	xaml::Controls::Grid                     controllers {nullptr};
-	std::wstring                             listed_controllers;
-	bool                                     headset_mic_option = false; // the settings page's, when the page was made
-	bool                                     home_screen_music  = true;  // the settings page's Home screen music, when the page was made
+	xaml::Controls::TextBlock                controller_count {nullptr}; // the controller button's text (CountControllers)
+	// The notes above the games (AddNote): their row, the cards, and the cards' controls in D-pad order (LinkNotes).
+	xaml::Controls::ScrollViewer             notes_row {nullptr};
+	xaml::Controls::StackPanel               notes {nullptr};
+	std::vector<xaml::Controls::Control>     note_controls;
+	// While the folders' card shows: its timer and whether a check runs (RecheckFolders).
+	xaml::DispatcherTimer                    folders_timer {nullptr};
+	bool                                     folders_checking  = false;
+	bool                                     gone              = false; // another page replaced this one
+	bool                                     home_screen_music = true;  // the settings page's Home screen music, when the page was made
 	// The options of the game at options_index, while open.
 	xaml::FrameworkElement       options {nullptr};
 	xaml::FrameworkElement       options_panel {nullptr};
@@ -342,6 +502,12 @@ struct Launcher {
 	xaml::Controls::ListView     level_items {nullptr};
 	xaml::Controls::Border       level_hints {nullptr};
 	const wchar_t*               level_from = nullptr;
+	// A note's full text in the options' panel (a card's link), and that link, for B.
+	xaml::FrameworkElement                   note_text {nullptr};
+	xaml::Controls::TextBlock                note_text_title {nullptr};
+	xaml::Controls::ScrollViewer             note_text_scroll {nullptr};
+	xaml::Controls::StackPanel               note_text_rows {nullptr};
+	winrt::weak_ref<xaml::Controls::Control> note_return;
 	xaml::FrameworkElement       details {nullptr};
 	xaml::Controls::ScrollViewer details_scroll {nullptr};
 	xaml::Controls::StackPanel   details_rows {nullptr};
@@ -360,25 +526,16 @@ constexpr wchar_t OPTION_CHEATS[]    = L"Cheats";
 constexpr wchar_t OPTION_HIDE[]      = L"Hide game";
 constexpr wchar_t OPTION_SHADERS[]   = L"Delete compiled shaders";
 
-// A game's compiled shaders and pipelines: the files named after its title ID in the shader cache folder, and in LocalState's, where a game
-// keeps them when the chosen folder can't be written as it starts.
+// A game's compiled shaders and pipelines: the compiled shader files named after its title ID.
 std::vector<std::filesystem::path> GameShaderFiles(const GameEntry& game) {
 	std::vector<std::filesystem::path> files;
 	if (game.title_id.empty()) {
 		return files;
 	}
-	const auto prefix  = winrt::to_hstring(game.title_id + ".");
-	auto       folders = std::vector<std::filesystem::path> {ShaderCacheFolder(LoadSettings()), LocalStateFolder() / L"_PipelineCache"};
-	if (folders[0] == folders[1]) {
-		folders.pop_back();
-	}
-	for (const auto& folder: folders) {
-		std::error_code error;
-		for (const auto& entry: std::filesystem::directory_iterator(folder, error)) {
-			std::error_code file_error;
-			if (entry.is_regular_file(file_error) && entry.path().filename().wstring().starts_with(prefix.c_str())) {
-				files.push_back(entry.path());
-			}
+	const auto prefix = winrt::to_hstring(game.title_id + ".");
+	for (auto& file: CompiledShaderFiles(LoadSettings())) {
+		if (file.filename().wstring().starts_with(prefix.c_str())) {
+			files.push_back(std::move(file));
 		}
 	}
 	return files;
@@ -877,6 +1034,7 @@ void OpenOptions(const std::shared_ptr<Launcher>& launcher, size_t index) {
 	launcher->activities_read = false;
 	LoadActivities(launcher, game, ++launcher->options_request);
 	launcher->level.Visibility(xaml::Visibility::Collapsed);
+	launcher->note_text.Visibility(xaml::Visibility::Collapsed);
 	launcher->options_main.Visibility(xaml::Visibility::Visible);
 	launcher->options.Visibility(xaml::Visibility::Visible);
 	launcher->options.UpdateLayout();
@@ -943,9 +1101,23 @@ void ShowBadges(const std::shared_ptr<Launcher>& launcher, const GameEntry& game
 	}
 }
 
+// D-pad down from the settings button and from the notes' controls: the notes' first control, the selected cover.
+void LinkDown(const std::shared_ptr<Launcher>& launcher) {
+	const auto covers = launcher->covers.Children();
+	const auto cover  = launcher->selected < covers.Size() ? covers.GetAt(static_cast<uint32_t>(launcher->selected)) : nullptr;
+	if (launcher->note_controls.empty()) {
+		launcher->settings_button.XYFocusDown(cover);
+		return;
+	}
+	launcher->settings_button.XYFocusDown(launcher->note_controls.front());
+	for (const auto& control: launcher->note_controls) {
+		control.XYFocusDown(cover);
+	}
+}
+
 void Select(const std::shared_ptr<Launcher>& launcher, size_t index) {
 	launcher->selected = index;
-	launcher->settings_button.XYFocusDown(launcher->covers.Children().GetAt(static_cast<uint32_t>(index)));
+	LinkDown(launcher);
 	const auto& game   = launcher->games[index];
 	launcher->title.Text(winrt::to_hstring(game.name));
 	ShowBadges(launcher, game);
@@ -1031,78 +1203,428 @@ bool EnsureCoverFocus(const std::shared_ptr<Launcher>& launcher) {
 	return true;
 }
 
-// A line per connected controller, a dot at the one used last and the headset after one with a headset microphone; rebuilt only when that
-// changes.
-void ListControllers(const std::shared_ptr<Launcher>& launcher) {
-	const auto   controllers = ConnectedControllers();
-	std::wstring listed;
-	for (const auto& controller: controllers) {
-		listed += std::to_wstring(controller.player) + controller.name + (controller.latest ? L"*" : L"") + (controller.headset_mic ? L"h" : L"") + L"\n";
+// The controller button's text: how many controllers are connected.
+void CountControllers(const std::shared_ptr<Launcher>& launcher) {
+	const auto count = ConnectedControllers().size();
+	const auto text  = count == 0   ? winrt::hstring(L"No controller")
+	                   : count == 1 ? winrt::hstring(L"1 controller")
+	                                : winrt::to_hstring(static_cast<uint64_t>(count)) + L" controllers";
+	if (launcher->controller_count.Text() != text) {
+		launcher->controller_count.Text(text);
 	}
-	if (listed == launcher->listed_controllers) {
+}
+
+// The app's version, "1.1.26338.1546"; empty without a package.
+std::string AppVersion() {
+	try {
+		const auto number = winrt::Windows::ApplicationModel::Package::Current().Id().Version();
+		return std::to_string(number.Major) + "." + std::to_string(number.Minor) + "." + std::to_string(number.Build) + "." +
+		       std::to_string(number.Revision);
+	} catch (winrt::hresult_error const&) {
+		return {};
+	}
+}
+
+// The control named `name` in `root`'s visual tree (a part of a control's template), or nullptr.
+xaml::Controls::Control FindTemplatePart(const xaml::DependencyObject& root, std::wstring_view name) {
+	const auto count = xaml::Media::VisualTreeHelper::GetChildrenCount(root);
+	for (int32_t index = 0; index < count; index++) {
+		const auto child = xaml::Media::VisualTreeHelper::GetChild(root, index);
+		if (const auto control = child.try_as<xaml::Controls::Control>(); control != nullptr && control.Name() == name) {
+			return control;
+		}
+		if (auto found = FindTemplatePart(child, name); found != nullptr) {
+			return found;
+		}
+	}
+	return nullptr;
+}
+
+void FocusSelectedCover(const std::shared_ptr<Launcher>& launcher) {
+	if (launcher->selected < launcher->covers.Children().Size()) {
+		launcher->covers.Children().GetAt(static_cast<uint32_t>(launcher->selected)).as<xaml::Controls::Control>().Focus(xaml::FocusState::Programmatic);
+	}
+}
+
+namespace muxc = winrt::Microsoft::UI::Xaml::Controls;
+
+// A note card's size: two fit on the screen beside each other and the next shows at its edge, as the Controllers' cards; one height for all, for
+// a title, three lines of message and the action (NoteCardStyle). Their texts are short (Fluent's message bar: up to two lines of about 100
+// characters); a longer one opens from the card's link.
+constexpr double NOTE_WIDTH  = 400;
+constexpr double NOTE_HEIGHT = 172;
+
+// A card's controls, in D-pad order: its action (a button or a link), then its close button.
+std::vector<xaml::Controls::Control> NoteControls(const muxc::InfoBar& card) {
+	std::vector<xaml::Controls::Control> controls;
+	if (const auto action = card.ActionButton(); action != nullptr) {
+		controls.push_back(action);
+	}
+	if (card.IsClosable()) {
+		if (const auto close = FindTemplatePart(card, L"CloseButton"); close != nullptr) {
+			controls.push_back(close);
+		}
+	}
+	return controls;
+}
+
+// The notes' D-pad links: up from the covers to the first card's first control, left and right through the cards' controls in turn (at the
+// row's ends the focus stays), up from them to the settings button and down to the selected cover. Without cards, up from the covers goes to
+// the settings button.
+void LinkNotes(const std::shared_ptr<Launcher>& launcher) {
+	auto& controls = launcher->note_controls;
+	controls.clear();
+	for (const auto& card: launcher->notes.Children()) {
+		for (auto& control: NoteControls(card.as<muxc::InfoBar>())) {
+			controls.push_back(std::move(control));
+		}
+	}
+	xaml::Controls::Control up = launcher->settings_button;
+	if (!controls.empty()) {
+		up = controls.front();
+	}
+	for (const auto& cover: launcher->covers.Children()) {
+		cover.as<xaml::Controls::Control>().XYFocusUp(up);
+	}
+	for (size_t index = 0; index < controls.size(); index++) {
+		controls[index].XYFocusLeft(controls[index == 0 ? 0 : index - 1]);
+		controls[index].XYFocusRight(controls[std::min(index + 1, controls.size() - 1)]);
+		controls[index].XYFocusUp(launcher->settings_button);
+	}
+	LinkDown(launcher);
+}
+
+// Whether the focus is on `element` or in it.
+bool HasFocusIn(const xaml::DependencyObject& element) {
+	for (auto focused = xaml::Input::FocusManager::GetFocusedElement().try_as<xaml::DependencyObject>(); focused != nullptr;
+	     focused       = xaml::Media::VisualTreeHelper::GetParent(focused)) {
+		if (focused == element) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Takes a closed card out of the row. When the focus was in it, the focus goes to the card now in its place (or the one before it), else to the
+// selected cover.
+void RemoveNote(const std::shared_ptr<Launcher>& launcher, const muxc::InfoBar& card) {
+	auto     cards = launcher->notes.Children();
+	uint32_t index = 0;
+	if (!cards.IndexOf(card, index)) {
 		return;
 	}
-	launcher->listed_controllers = listed;
-	auto& grid = launcher->controllers;
-	grid.Children().Clear();
-	grid.RowDefinitions().Clear();
-	const auto resource = [](const wchar_t* key) {
-		return xaml::Application::Current().Resources().Lookup(winrt::box_value(key));
-	};
-	const auto high   = resource(L"SystemControlForegroundBaseHighBrush").as<xaml::Media::Brush>();
-	const auto medium = resource(L"SystemControlForegroundBaseMediumBrush").as<xaml::Media::Brush>();
-	const auto caption = resource(L"CaptionTextBlockStyle").as<xaml::Style>();
-	const auto symbol  = GetControllerSymbol();
-	const auto place   = [&grid](xaml::FrameworkElement const& element, int32_t row, int32_t column) {
-		element.VerticalAlignment(xaml::VerticalAlignment::Center);
-		xaml::Controls::Grid::SetRow(element, row);
-		xaml::Controls::Grid::SetColumn(element, column);
-		grid.Children().Append(element);
-	};
-	for (const auto& controller: controllers) {
-		xaml::Controls::RowDefinition row_definition;
-		row_definition.Height(xaml::GridLengthHelper::Auto());
-		grid.RowDefinitions().Append(row_definition);
-		const auto row   = static_cast<int32_t>(grid.RowDefinitions().Size()) - 1;
-		const auto brush = controller.latest ? high : medium;
+	const bool focused = HasFocusIn(card);
+	cards.RemoveAt(index);
+	LinkNotes(launcher);
+	if (cards.Size() == 0) {
+		launcher->notes_row.Visibility(xaml::Visibility::Collapsed);
+	}
+	if (!focused) {
+		return;
+	}
+	if (cards.Size() == 0) {
+		FocusSelectedCover(launcher);
+		return;
+	}
+	const auto next = NoteControls(cards.GetAt(std::min(index, cards.Size() - 1)).as<muxc::InfoBar>());
+	if (next.empty()) {
+		FocusSelectedCover(launcher);
+	} else {
+		next.front().Focus(xaml::FocusState::Keyboard);
+	}
+}
 
-		xaml::Shapes::Ellipse dot;
-		dot.Width(6);
-		dot.Height(6);
-		dot.Fill(high);
-		dot.Opacity(controller.latest ? 1.0 : 0.0);
-		place(dot, row, 0);
+// A card at the end of the notes row (the callers add them most severe first): an InfoBar of the row's size whose `action`, a button or a link,
+// does what the note offers. Closing it takes it out of the row.
+muxc::InfoBar AddNote(const std::shared_ptr<Launcher>& launcher, muxc::InfoBarSeverity severity, winrt::hstring const& title,
+                      winrt::hstring const& message, xaml::Controls::Primitives::ButtonBase const& action) {
+	muxc::InfoBar card;
+	card.Style(launcher->page.Resources().Lookup(winrt::box_value(L"NoteCardStyle")).as<xaml::Style>());
+	card.Width(NOTE_WIDTH);
+	card.Height(NOTE_HEIGHT);
+	card.Severity(severity);
+	card.Title(title);
+	card.Message(message);
+	card.ActionButton(action);
+	card.IsOpen(true);
+	// Its close button is there once its template is.
+	card.Loaded([launcher](auto const&, auto const&) { LinkNotes(launcher); });
+	card.Closed([launcher](muxc::InfoBar const& sender, auto const&) { RemoveNote(launcher, sender); });
+	launcher->notes.Children().Append(card);
+	launcher->notes_row.Visibility(xaml::Visibility::Visible);
+	return card;
+}
 
-		xaml::Controls::TextBlock number;
-		number.Style(caption);
-		number.Text(controller.player < 0 ? std::wstring(L"–") : L"P" + std::to_wstring(controller.player + 1));
-		number.Foreground(brush);
-		place(number, row, 1);
-
-		// A DSU controller: the network symbol of Segoe MDL2 Assets.
-		xaml::Controls::TextBlock icon;
-		icon.FontFamily(xaml::Media::FontFamily(controller.network ? L"Segoe MDL2 Assets" : symbol.font));
-		icon.Text(controller.network ? L"" : symbol.glyph);
-		icon.Foreground(brush);
-		place(icon, row, 2);
-
-		xaml::Controls::TextBlock name;
-		name.Style(caption);
-		name.Text(controller.name);
-		name.Foreground(brush);
-		place(name, row, 3);
-
-		if (controller.headset_mic) {
-			xaml::Controls::TextBlock headset;
-			headset.FontFamily(xaml::Media::FontFamily(HEADSET_SYMBOL_FONT));
-			headset.Text(HEADSET_SYMBOL);
-			headset.Foreground(brush);
-			headset.Opacity(launcher->headset_mic_option ? 1.0 : 0.4);
-			const auto* description = launcher->headset_mic_option ? L"Microphone" : L"Microphone (off in the settings)";
-			xaml::Controls::ToolTipService::SetToolTip(headset, winrt::box_value(description));
-			xaml::Automation::AutomationProperties::SetName(headset, description);
-			place(headset, row, 4);
+// A paragraph of a note's full text; **bold** marks the names of things on screen (and the release notes' bold).
+xaml::Controls::TextBlock NoteParagraph(std::wstring_view text) {
+	xaml::Controls::TextBlock paragraph;
+	paragraph.Style(xaml::Application::Current().Resources().Lookup(winrt::box_value(L"BodyTextBlockStyle")).as<xaml::Style>());
+	paragraph.TextWrapping(xaml::TextWrapping::Wrap);
+	bool bold = false;
+	for (size_t start = 0;;) {
+		const auto mark = text.find(L"**", start);
+		const auto end  = mark == std::wstring_view::npos ? text.size() : mark;
+		if (end > start) {
+			xaml::Documents::Run run;
+			run.Text(winrt::hstring(text.substr(start, end - start)));
+			if (bold) {
+				run.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+			}
+			paragraph.Inlines().Append(run);
 		}
+		if (mark == std::wstring_view::npos) {
+			return paragraph;
+		}
+		bold  = !bold;
+		start = mark + 2;
+	}
+}
+
+// A note's full text in the options' panel, from a card's link (`from`, where B goes back to).
+void OpenNoteText(const std::shared_ptr<Launcher>& launcher, const xaml::Controls::Control& from, winrt::hstring const& title,
+                  const std::vector<xaml::UIElement>& rows) {
+	launcher->note_return = winrt::make_weak(from);
+	launcher->note_text_title.Text(title);
+	auto children = launcher->note_text_rows.Children();
+	children.Clear();
+	for (const auto& row: rows) {
+		children.Append(row);
+	}
+	launcher->details.Visibility(xaml::Visibility::Collapsed);
+	launcher->options_panel.Visibility(xaml::Visibility::Visible);
+	launcher->options_main.Visibility(xaml::Visibility::Collapsed);
+	launcher->level.Visibility(xaml::Visibility::Collapsed);
+	launcher->note_text.Visibility(xaml::Visibility::Visible);
+	launcher->options.Visibility(xaml::Visibility::Visible);
+	launcher->options.UpdateLayout();
+	launcher->note_text_scroll.ChangeView(nullptr, 0.0, nullptr, true);
+	launcher->note_text_scroll.Focus(xaml::FocusState::Keyboard);
+}
+
+void CloseNoteText(const std::shared_ptr<Launcher>& launcher) {
+	launcher->options.Visibility(xaml::Visibility::Collapsed);
+	launcher->note_text.Visibility(xaml::Visibility::Collapsed);
+	launcher->options_main.Visibility(xaml::Visibility::Visible);
+	if (const auto from = launcher->note_return.get(); from != nullptr) {
+		from.Focus(xaml::FocusState::Keyboard);
+	} else {
+		FocusSelectedCover(launcher);
+	}
+}
+
+// The folders' full text: the folders, the steps that give apps access to them (on the Xbox, on a PC the drive is connected to), and the
+// commands that do the same.
+std::vector<xaml::UIElement> FolderSteps(const std::vector<std::filesystem::path>& folders) {
+	const bool   xbox = IsXbox();
+	std::wstring list;
+	std::wstring commands;
+	for (auto folder: folders) {
+		commands += (commands.empty() ? L"" : L"\r\n") + GrantCommand(folder);
+		list += (list.empty() ? L"" : L"\n") + folder.make_preferred().wstring();
+	}
+	std::vector<std::wstring> steps;
+	if (xbox) {
+		steps.emplace_back(L"Connect the drive to a Windows PC. This works only with NTFS drives.");
+	}
+	steps.emplace_back(L"In File Explorer, select and hold (or right-click) one of these folders, and then select **Properties**.");
+	steps.emplace_back(L"On the **Security** tab, select **Edit**, and then select **Add**.");
+	steps.emplace_back(L"Enter **ALL APPLICATION PACKAGES**, and then select **OK**.");
+	steps.emplace_back(L"Make sure **Read & execute** is allowed, and then select **OK** in each window.");
+	if (folders.size() > 1) {
+		steps.emplace_back(xbox ? L"Repeat steps 2 to 5 for the other folders." : L"Repeat steps 1 to 4 for the other folders.");
+	}
+	steps.emplace_back(xbox ? L"Reconnect the drive to your Xbox, and then press Y to scan again." : L"Press Y (or F5) to scan again.");
+
+	std::vector<xaml::UIElement> rows;
+	rows.push_back(NoteParagraph(L"These folders can't be read:"));
+	rows.push_back(NoteParagraph(list));
+	for (size_t index = 0; index < steps.size(); index++) {
+		rows.push_back(NoteParagraph(std::to_wstring(index + 1) + L". " + steps[index]));
+	}
+	auto heading = NoteParagraph(L"**Or use Command Prompt**");
+	heading.Margin(xaml::ThicknessHelper::FromLengths(0, 8, 0, 0));
+	rows.push_back(heading);
+	rows.push_back(NoteParagraph(xbox ? L"On the PC, open Command Prompt as an administrator and run these commands instead. Replace X with the drive "
+	                                    L"letter."
+	                                  : L"Open Command Prompt as an administrator and run these commands instead."));
+	xaml::Controls::TextBox command_box;
+	command_box.IsReadOnly(true);
+	command_box.IsTabStop(false);
+	command_box.FontFamily(xaml::Media::FontFamily(L"Consolas"));
+	command_box.FontSize(12);
+	command_box.TextWrapping(xaml::TextWrapping::Wrap);
+	command_box.AcceptsReturn(true);
+	command_box.Text(commands);
+	rows.push_back(command_box);
+	return rows;
+}
+
+// Closed, the folders' card stays away until the next check that can find other folders: the next app start or scan (CreatePage).
+bool& FoldersNoteClosed() {
+	static bool closed = false;
+	return closed;
+}
+
+// While the folders' card shows: the folders checked again in the background (CheckGameFolders); the card goes once all can be read.
+winrt::fire_and_forget RecheckFolders(std::shared_ptr<Launcher> launcher, winrt::weak_ref<muxc::InfoBar> weak) {
+	launcher->folders_checking = true;
+	co_await winrt::resume_background();
+	const bool readable = CheckGameFolders().empty();
+	co_await winrt::resume_foreground(launcher->dispatcher);
+	launcher->folders_checking = false;
+	if (!readable || launcher->gone) {
+		co_return;
+	}
+	launcher->folders_timer.Stop();
+	if (const auto card = weak.get(); card != nullptr) {
+		RemoveNote(launcher, card);
+	}
+}
+
+// Game folders the app can't read (UnreadableGameFolders): a card until they can be read, checked again every few seconds while it shows; its
+// link opens the steps that fix it.
+void AddFoldersNote(const std::shared_ptr<Launcher>& launcher, const std::vector<std::filesystem::path>& folders) {
+	if (folders.empty() || FoldersNoteClosed()) {
+		return;
+	}
+	xaml::Controls::HyperlinkButton learn;
+	learn.Content(winrt::box_value(L"Learn how to give access"));
+	learn.Click([launcher, folders](winrt::Windows::Foundation::IInspectable const& sender, auto const&) {
+		OpenNoteText(launcher, sender.as<xaml::Controls::Control>(), L"Give apps access to your game folders", FolderSteps(folders));
+	});
+	const auto card = AddNote(launcher, muxc::InfoBarSeverity::Warning, L"Can't read some game folders",
+	                          IsXbox() ? L"Use a Windows PC to give apps access to them." : L"Give apps access to them in File Explorer.", learn);
+	launcher->folders_timer = xaml::DispatcherTimer();
+	launcher->folders_timer.Interval(std::chrono::seconds(3));
+	launcher->folders_timer.Tick([launcher, weak = winrt::make_weak(card)](auto const&, auto const&) {
+		if (!launcher->folders_checking) {
+			RecheckFolders(launcher, weak);
+		}
+	});
+	launcher->folders_timer.Start();
+	card.Closed([launcher](auto const&, auto const&) {
+		FoldersNoteClosed() = true;
+		launcher->folders_timer.Stop();
+	});
+}
+
+// After an update, while compiled shaders are there (UpdateNoteOpen): a card that offers to delete them, until it is closed. Once they are
+// deleted, it says for how many games, and the focus is on its close button.
+void AddShadersNote(const std::shared_ptr<Launcher>& launcher, const std::string& version) {
+	if (version.empty() || !UpdateNoteOpen(version, !CompiledShaderFiles(LoadSettings()).empty())) {
+		return;
+	}
+	xaml::Controls::Button delete_shaders;
+	delete_shaders.Content(winrt::box_value(L"Delete compiled shaders"));
+	const auto card = AddNote(launcher, muxc::InfoBarSeverity::Informational, L"Updated to version " + winrt::to_hstring(version),
+	                          L"If a game stopped working, deleting compiled shaders might fix it. Each game then takes longer to start the next time.",
+	                          delete_shaders);
+	delete_shaders.Click([launcher, weak = winrt::make_weak(card)](auto const&, auto const&) {
+		// The games are told by their title IDs, which name their files ("PPSA01234.d3d12.bin").
+		std::vector<std::wstring> games;
+		for (const auto& file: CompiledShaderFiles(LoadSettings())) {
+			std::error_code error;
+			if (std::filesystem::remove(file, error)) {
+				const auto name     = file.filename().wstring();
+				auto       title_id = name.substr(0, name.find(L'.'));
+				if (std::find(games.begin(), games.end(), title_id) == games.end()) {
+					games.push_back(std::move(title_id));
+				}
+			}
+		}
+		CloseUpdateNote();
+		const auto shown = weak.get();
+		if (shown == nullptr) {
+			return;
+		}
+		if (games.empty()) {
+			shown.Title(L"No compiled shaders to delete");
+			shown.Message(L"");
+		} else {
+			shown.Title(L"Compiled shaders deleted");
+			shown.Message(games.size() == 1 ? winrt::hstring(L"1 game rebuilds them the next time it starts.")
+			                               : winrt::to_hstring(static_cast<uint64_t>(games.size())) + L" games rebuild them the next time they start.");
+		}
+		// The focus moves to the close button before the button that had it goes.
+		if (const auto close = FindTemplatePart(shown, L"CloseButton"); close != nullptr) {
+			close.Focus(xaml::FocusState::Keyboard);
+		} else {
+			FocusSelectedCover(launcher);
+		}
+		shown.ActionButton(nullptr);
+		LinkNotes(launcher);
+	});
+	card.Closed([](auto const&, auto const&) { CloseUpdateNote(); });
+}
+
+// A newer release: a card until it is closed (for that version; a later one shows again); its link opens the release notes.
+void AddNewVersionNote(const std::shared_ptr<Launcher>& launcher, const NewerRelease& release) {
+	if (NewVersionNoteClosed(release.version)) {
+		return;
+	}
+	const auto                      version = winrt::to_hstring(release.version);
+	xaml::Controls::HyperlinkButton learn;
+	learn.Content(winrt::box_value(L"Learn what's new"));
+	learn.Click([launcher, release, version](winrt::Windows::Foundation::IInspectable const& sender, auto const&) {
+		std::vector<xaml::UIElement> rows;
+		if (!release.title.empty()) {
+			rows.push_back(NoteParagraph(L"**" + release.title + L"**"));
+		}
+		std::wistringstream lines(release.notes);
+		for (std::wstring line; std::getline(lines, line);) {
+			if (!line.empty()) {
+				rows.push_back(NoteParagraph(line));
+			}
+		}
+		rows.push_back(NoteParagraph(std::wstring(L"To download it, go to ") + RELEASES_PAGE + L"."));
+		OpenNoteText(launcher, sender.as<xaml::Controls::Control>(), L"What's new in version " + version, rows);
+	});
+	// "Update available" (Microsoft's InfoBar example for it), so that it doesn't read like the compiled shaders' "Updated to version ..." beside
+	// it. The message is the app's own, whatever the release's title says (it may be only a version or a tag).
+	const auto card = AddNote(launcher, muxc::InfoBarSeverity::Informational, L"Update available",
+	                          L"Version " + version + L" is out. Use a computer to update the app.", learn);
+	card.Closed([version = release.version](auto const&, auto const&) { CloseNewVersionNote(version); });
+}
+
+// The check for a newer release, once per app start (Settings › System › Check for updates): the library shown when it answers gets the card,
+// and the libraries after it too.
+struct ReleaseCheck {
+	bool                        started = false;
+	bool                        done    = false;
+	std::optional<NewerRelease> newer;
+	std::weak_ptr<Launcher>     shown;
+};
+
+ReleaseCheck& Releases() {
+	static ReleaseCheck check;
+	return check;
+}
+
+winrt::fire_and_forget CheckForNewerRelease(winrt::Windows::UI::Core::CoreDispatcher dispatcher, std::string version) {
+	co_await winrt::resume_background();
+	auto newer = FindNewerRelease(version);
+	co_await winrt::resume_foreground(dispatcher);
+	auto& check = Releases();
+	check.done  = true;
+	check.newer = std::move(newer);
+	if (const auto launcher = check.shown.lock(); launcher != nullptr && !launcher->gone && check.newer) {
+		AddNewVersionNote(launcher, *check.newer);
+	}
+}
+
+void ShowNewerRelease(const std::shared_ptr<Launcher>& launcher, const std::string& version) {
+	auto& check = Releases();
+	check.shown = launcher;
+	if (!LoadSettings().check_for_updates) {
+		return;
+	}
+	if (check.done) {
+		if (check.newer) {
+			AddNewVersionNote(launcher, *check.newer);
+		}
+	} else if (!check.started && !version.empty()) {
+		check.started = true;
+		CheckForNewerRelease(launcher->dispatcher, version);
 	}
 }
 
@@ -1140,9 +1662,10 @@ xaml::UIElement CreatePage(LauncherActions actions, bool scan, std::optional<siz
 
 	auto launcher     = std::make_shared<Launcher>();
 	launcher->actions = std::move(actions);
-	launcher->page            = page;
-	launcher->controllers     = find(L"Controllers").as<xaml::Controls::Grid>();
-	launcher->headset_mic_option = LoadSettings().headset_mic;
+	launcher->page               = page;
+	launcher->controller_count   = find(L"ControllerCount").as<xaml::Controls::TextBlock>();
+	launcher->notes_row          = find(L"NotesRow").as<xaml::Controls::ScrollViewer>();
+	launcher->notes              = find(L"Notes").as<xaml::Controls::StackPanel>();
 	launcher->home_screen_music  = LoadSettings().home_screen_music;
 	launcher->settings_button = find(L"SettingsButton").as<xaml::Controls::Button>();
 	launcher->settings_button.Click(
@@ -1184,10 +1707,15 @@ xaml::UIElement CreatePage(LauncherActions actions, bool scan, std::optional<siz
 	launcher->details_scroll = find(L"DetailsScroll").as<xaml::Controls::ScrollViewer>();
 	launcher->details_rows   = find(L"DetailsRows").as<xaml::Controls::StackPanel>();
 	launcher->details_game   = find(L"DetailsGame").as<xaml::Controls::TextBlock>();
+	launcher->note_text        = find(L"NoteText").as<xaml::FrameworkElement>();
+	launcher->note_text_title  = find(L"NoteTextTitle").as<xaml::Controls::TextBlock>();
+	launcher->note_text_scroll = find(L"NoteTextScroll").as<xaml::Controls::ScrollViewer>();
+	launcher->note_text_rows   = find(L"NoteTextRows").as<xaml::Controls::StackPanel>();
 	SetHints(find(L"Hints").as<xaml::Controls::Border>(),
 	         {{XboxButton::A, L"Play"}, {XboxButton::Y, L"Scan again"}, {XboxButton::Menu, L"Options"}});
 	SetHints(find(L"OptionsHints").as<xaml::Controls::Border>(), {{XboxButton::A, L"Select"}, {XboxButton::B, L"Back"}});
 	SetHints(find(L"DetailsHints").as<xaml::Controls::Border>(), {{XboxButton::B, L"Back"}});
+	SetHints(find(L"NoteTextHints").as<xaml::Controls::Border>(), {{XboxButton::B, L"Back"}});
 	auto options = launcher->options_items.Items();
 	options.Append(OptionEntry(OPTION_PIPELINES, &launcher->pipelines_value));
 	options.Append(OptionEntry(OPTION_PLAY));
@@ -1229,12 +1757,14 @@ xaml::UIElement CreatePage(LauncherActions actions, bool scan, std::optional<siz
 			Play(*launcher, launcher->games[launcher->options_index], winrt::to_string(activity));
 		}
 	});
-	// B (or Escape) goes back a level, or closes the options.
+	// B (or Escape) goes back a level, or closes the options or a note's text.
 	launcher->options.KeyDown([launcher](auto const&, xaml::Input::KeyRoutedEventArgs const& args) {
 		if (args.Key() == winrt::Windows::System::VirtualKey::GamepadB ||
 		    args.Key() == winrt::Windows::System::VirtualKey::Escape) {
 			args.Handled(true);
-			if (launcher->level.Visibility() == xaml::Visibility::Visible) {
+			if (launcher->note_text.Visibility() == xaml::Visibility::Visible) {
+				CloseNoteText(launcher);
+			} else if (launcher->level.Visibility() == xaml::Visibility::Visible) {
 				CloseLevel(launcher, launcher->level_from);
 			} else if (launcher->details.Visibility() == xaml::Visibility::Visible) {
 				CloseDetails(launcher);
@@ -1245,28 +1775,15 @@ xaml::UIElement CreatePage(LauncherActions actions, bool scan, std::optional<siz
 	});
 	launcher->covers       = find(L"Covers").as<xaml::Controls::StackPanel>();
 
-	// Folders the app may not read, with the command that fixes them.
-	std::wstring commands;
+	// Folders the app can't read, for a note: checked again when the folders were just scanned, else as the last check found them (at app start,
+	// with its wait for the drives): coming back to the library, the Xbox may refuse its drives for a moment.
+	if (scan) {
+		FoldersNoteClosed() = false;
+	}
+	const auto   unreadable = scan ? CheckGameFolders() : UnreadableGameFolders();
 	std::wstring searched;
 	for (const auto& folder: GameFolders()) {
 		searched += L"\n" + folder.wstring();
-		if (ListError(folder) != 0) {
-			commands += (commands.empty() ? L"" : L"\r\n") + GrantCommand(folder);
-		}
-	}
-	if (!commands.empty()) {
-		find(L"UnreadableInfo")
-		    .as<winrt::Microsoft::UI::Xaml::Controls::InfoBar>()
-		    .Message(IsXbox() ? L"Apps need read access to them, which a PC gives: plug the drive (NTFS) "
-		                        L"into a PC, open each folder's Properties > Security > Edit > Add, "
-		                        L"enter ALL APPLICATION PACKAGES and keep Read & execute, or run the "
-		                        L"command below there, with the drive's letter for X:. Then plug it "
-		                        L"back in and press Y to scan again."
-		                      : L"Give apps read access to them (Properties > Security > Edit > Add, "
-		                        L"ALL APPLICATION PACKAGES, Read & execute) or run the command below, "
-		                        L"then press Y to scan again.");
-		find(L"Commands").as<xaml::Controls::TextBox>().Text(commands);
-		find(L"Unreadable").as<xaml::UIElement>().Visibility(xaml::Visibility::Visible);
 	}
 
 	const auto count = launcher->games.size();
@@ -1306,6 +1823,10 @@ xaml::UIElement CreatePage(LauncherActions actions, bool scan, std::optional<siz
 		}
 	}
 	launcher->selected = select && count != 0 ? std::min(*select, count - 1) : selected;
+	const auto version = AppVersion();
+	AddFoldersNote(launcher, unreadable);
+	AddShadersNote(launcher, version);
+	ShowNewerRelease(launcher, version);
 
 	// Keys for the whole window, so they work whatever has focus: Y on a controller (F5 on a
 	// keyboard) scans the game folders again; navigation first brings the focus back to the covers.
@@ -1331,15 +1852,19 @@ xaml::UIElement CreatePage(LauncherActions actions, bool scan, std::optional<siz
 		    }
 	    });
 	page.Loaded([launcher](auto const&, auto const&) { EnsureCoverFocus(launcher); });
-	// The controllers, refreshed while the launcher shows.
-	ListControllers(launcher);
+	// How many controllers are connected, refreshed while the launcher shows.
+	CountControllers(launcher);
 	xaml::DispatcherTimer controller_timer;
 	controller_timer.Interval(std::chrono::milliseconds(250));
-	controller_timer.Tick([launcher](auto const&, auto const&) { ListControllers(launcher); });
+	controller_timer.Tick([launcher](auto const&, auto const&) { CountControllers(launcher); });
 	controller_timer.Start();
-	page.Unloaded([window, key_token, activated_token, controller_timer](auto const&, auto const&) {
+	page.Unloaded([launcher, window, key_token, activated_token, controller_timer](auto const&, auto const&) {
+		launcher->gone = true;
 		TitleMusic::Stop(); // a game starts, or another page opens
 		controller_timer.Stop();
+		if (launcher->folders_timer != nullptr) {
+			launcher->folders_timer.Stop();
+		}
 		window.CoreWindow().KeyDown(key_token);
 		window.Activated(activated_token);
 	});

@@ -10,14 +10,17 @@
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.Text.h>
+#include <winrt/Windows.UI.Xaml.Automation.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
 #include <winrt/Windows.UI.Xaml.Documents.h>
 #include <winrt/Windows.UI.Xaml.Input.h>
 #include <winrt/Windows.UI.Xaml.Markup.h>
 #include <winrt/Windows.UI.Xaml.Media.h>
+#include <winrt/Windows.UI.Xaml.Shapes.h>
 #include <winrt/Windows.UI.h>
 
 #include <algorithm>
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <string>
@@ -118,15 +121,13 @@ xaml::Controls::TextBlock XboxSide(const std::vector<Part>& parts) {
 	return text;
 }
 
-// A card: its title and what it is about, then its rows, each the Xbox controller's side and what it does, with a line between them. It takes
-// the focus, so that the D-pad goes from card to card.
-xaml::Controls::ContentControl Card(const wchar_t* title, const wchar_t* about, const std::vector<Mapping>& rows) {
-	const auto body   = AppStyle(L"BodyTextBlockStyle");
-	const auto medium = xaml::Application::Current().Resources().Lookup(winrt::box_value(L"SystemControlForegroundBaseMediumBrush")).as<xaml::Media::Brush>();
-	const xaml::Media::SolidColorBrush normal(winrt::Windows::UI::ColorHelper::FromArgb(0xFF, 0x30, 0x30, 0x30));
-	const xaml::Media::SolidColorBrush focused(winrt::Windows::UI::ColorHelper::FromArgb(0xFF, 0x44, 0x44, 0x44));
-	const xaml::Media::SolidColorBrush line(winrt::Windows::UI::ColorHelper::FromArgb(0xFF, 0x55, 0x55, 0x55));
+xaml::Media::Brush ThemeBrush(const wchar_t* key) {
+	return xaml::Application::Current().Resources().Lookup(winrt::box_value(key)).as<xaml::Media::Brush>();
+}
 
+// The start of a card's content: its title and what it is about.
+xaml::Controls::StackPanel CardContent(const wchar_t* title, const wchar_t* about) {
+	const auto                 body = AppStyle(L"BodyTextBlockStyle");
 	xaml::Controls::StackPanel content;
 	xaml::Controls::TextBlock  heading;
 	heading.Style(body);
@@ -135,33 +136,29 @@ xaml::Controls::ContentControl Card(const wchar_t* title, const wchar_t* about, 
 	content.Children().Append(heading);
 	xaml::Controls::TextBlock intro;
 	intro.Style(body);
-	intro.Foreground(medium);
+	intro.Foreground(ThemeBrush(L"SystemControlForegroundBaseMediumBrush"));
 	intro.TextWrapping(xaml::TextWrapping::Wrap);
 	intro.Text(about);
 	intro.Margin(xaml::ThicknessHelper::FromLengths(0, 2, 0, 10));
 	content.Children().Append(intro);
-	for (const auto& row: rows) {
-		xaml::Controls::Grid table_row;
-		table_row.ColumnSpacing(16);
-		xaml::Controls::ColumnDefinition name_column;
-		name_column.Width(xaml::GridLengthHelper::FromPixels(NAME_COLUMN_WIDTH));
-		table_row.ColumnDefinitions().Append(name_column);
-		table_row.ColumnDefinitions().Append(xaml::Controls::ColumnDefinition {});
-		const auto xbox = XboxSide(row.xbox);
-		table_row.Children().Append(xbox);
-		xaml::Controls::TextBlock ps5;
-		ps5.Style(body);
-		ps5.TextWrapping(xaml::TextWrapping::Wrap);
-		ps5.Text(row.ps5);
-		xaml::Controls::Grid::SetColumn(ps5, 1);
-		table_row.Children().Append(ps5);
-		xaml::Controls::Border separated;
-		separated.BorderBrush(line);
-		separated.BorderThickness(xaml::ThicknessHelper::FromLengths(0, 1, 0, 0));
-		separated.Padding(xaml::ThicknessHelper::FromLengths(0, 7, 0, 7));
-		separated.Child(table_row);
-		content.Children().Append(separated);
-	}
+	return content;
+}
+
+// A row of a card, with a line above it.
+xaml::Controls::Border CardRow(xaml::UIElement const& row) {
+	const xaml::Media::SolidColorBrush line(winrt::Windows::UI::ColorHelper::FromArgb(0xFF, 0x55, 0x55, 0x55));
+	xaml::Controls::Border             separated;
+	separated.BorderBrush(line);
+	separated.BorderThickness(xaml::ThicknessHelper::FromLengths(0, 1, 0, 0));
+	separated.Padding(xaml::ThicknessHelper::FromLengths(0, 7, 0, 7));
+	separated.Child(row);
+	return separated;
+}
+
+// The card around `content`. It takes the focus, so that the D-pad goes from card to card.
+xaml::Controls::ContentControl CardFrame(xaml::Controls::StackPanel const& content) {
+	const xaml::Media::SolidColorBrush normal(winrt::Windows::UI::ColorHelper::FromArgb(0xFF, 0x30, 0x30, 0x30));
+	const xaml::Media::SolidColorBrush focused(winrt::Windows::UI::ColorHelper::FromArgb(0xFF, 0x44, 0x44, 0x44));
 
 	// Taller than the page, a card scrolls inside itself; its scroll bar shows that there is more.
 	xaml::Controls::ScrollViewer scroller;
@@ -200,11 +197,142 @@ xaml::Controls::ContentControl Card(const wchar_t* title, const wchar_t* about, 
 	return card;
 }
 
+// A card of the mapping: its title and what it is about, then its rows, each the Xbox controller's side and what it does.
+xaml::Controls::ContentControl Card(const wchar_t* title, const wchar_t* about, const std::vector<Mapping>& rows) {
+	const auto body    = AppStyle(L"BodyTextBlockStyle");
+	const auto content = CardContent(title, about);
+	for (const auto& row: rows) {
+		xaml::Controls::Grid table_row;
+		table_row.ColumnSpacing(16);
+		xaml::Controls::ColumnDefinition name_column;
+		name_column.Width(xaml::GridLengthHelper::FromPixels(NAME_COLUMN_WIDTH));
+		table_row.ColumnDefinitions().Append(name_column);
+		table_row.ColumnDefinitions().Append(xaml::Controls::ColumnDefinition {});
+		const auto xbox = XboxSide(row.xbox);
+		table_row.Children().Append(xbox);
+		xaml::Controls::TextBlock ps5;
+		ps5.Style(body);
+		ps5.TextWrapping(xaml::TextWrapping::Wrap);
+		ps5.Text(row.ps5);
+		xaml::Controls::Grid::SetColumn(ps5, 1);
+		table_row.Children().Append(ps5);
+		content.Children().Append(CardRow(table_row));
+	}
+	return CardFrame(content);
+}
+
+// The Connected card's rows (Controllers): per controller a dot at the one used last, its player, its symbol, then its name over its connection
+// and battery, and the headset after one with a headset microphone (dimmed while the settings' microphone option is off). Rebuilt only when that
+// changes.
+struct ConnectedList {
+	xaml::Controls::StackPanel  rows;
+	std::optional<std::wstring> listed;
+	bool                        headset_mic_option = false;
+};
+
+void ListConnected(ConnectedList& list) {
+	const auto   controllers = ConnectedControllers();
+	std::wstring listed;
+	for (const auto& controller: controllers) {
+		listed += std::to_wstring(controller.player) + controller.name + L"|" + controller.detail + (controller.latest ? L"*" : L"") +
+		          (controller.headset_mic ? L"h" : L"") + L"\n";
+	}
+	if (list.listed == listed) {
+		return;
+	}
+	list.listed     = listed;
+	auto       rows = list.rows.Children();
+	const auto body = AppStyle(L"BodyTextBlockStyle");
+	const auto high = ThemeBrush(L"SystemControlForegroundBaseHighBrush");
+	const auto dim  = ThemeBrush(L"SystemControlForegroundBaseMediumBrush");
+	rows.Clear();
+	if (controllers.empty()) {
+		xaml::Controls::TextBlock none;
+		none.Style(body);
+		none.Foreground(dim);
+		none.Text(L"No controllers connected");
+		rows.Append(CardRow(none));
+		return;
+	}
+	const auto symbol = GetControllerSymbol();
+	for (const auto& controller: controllers) {
+		xaml::Controls::Grid row;
+		row.ColumnSpacing(8);
+		for (const auto width: {xaml::GridLengthHelper::Auto(), xaml::GridLengthHelper::Auto(), xaml::GridLengthHelper::Auto(),
+		                        xaml::GridLengthHelper::FromValueAndType(1.0, xaml::GridUnitType::Star), xaml::GridLengthHelper::Auto()}) {
+			xaml::Controls::ColumnDefinition column;
+			column.Width(width);
+			row.ColumnDefinitions().Append(column);
+		}
+		// Each piece at the top of the row, beside the controller's name.
+		const auto place = [&row](xaml::FrameworkElement const& element, int32_t column, double top) {
+			element.VerticalAlignment(xaml::VerticalAlignment::Top);
+			element.Margin(xaml::ThicknessHelper::FromLengths(0, top, 0, 0));
+			xaml::Controls::Grid::SetColumn(element, column);
+			row.Children().Append(element);
+		};
+
+		xaml::Shapes::Ellipse dot;
+		dot.Width(6);
+		dot.Height(6);
+		dot.Fill(high);
+		dot.Opacity(controller.latest ? 1.0 : 0.0);
+		place(dot, 0, 7);
+
+		xaml::Controls::TextBlock number;
+		number.Style(body);
+		number.Text(controller.player < 0 ? std::wstring(L"\u2013") : L"P" + std::to_wstring(controller.player + 1));
+		place(number, 1, 0);
+
+		// A DSU controller: the network symbol of Segoe MDL2 Assets.
+		xaml::Controls::TextBlock icon;
+		icon.FontFamily(xaml::Media::FontFamily(controller.network ? L"Segoe MDL2 Assets" : symbol.font));
+		icon.Text(controller.network ? L"\xE701" : symbol.glyph);
+		place(icon, 2, 2);
+
+		xaml::Controls::StackPanel names;
+		xaml::Controls::TextBlock  name;
+		name.Style(body);
+		name.TextWrapping(xaml::TextWrapping::Wrap);
+		name.Text(controller.name);
+		names.Children().Append(name);
+		xaml::Controls::TextBlock detail;
+		detail.Style(body);
+		detail.Foreground(dim);
+		detail.TextWrapping(xaml::TextWrapping::Wrap);
+		detail.Text(controller.detail);
+		names.Children().Append(detail);
+		place(names, 3, 0);
+
+		if (controller.headset_mic) {
+			xaml::Controls::TextBlock headset;
+			headset.FontFamily(xaml::Media::FontFamily(HEADSET_SYMBOL_FONT));
+			headset.Text(HEADSET_SYMBOL);
+			headset.Opacity(list.headset_mic_option ? 1.0 : 0.4);
+			const auto* description = list.headset_mic_option ? L"Microphone" : L"Microphone (off in the settings)";
+			xaml::Controls::ToolTipService::SetToolTip(headset, winrt::box_value(description));
+			xaml::Automation::AutomationProperties::SetName(headset, description);
+			place(headset, 4, 2);
+		}
+		rows.Append(CardRow(row));
+	}
+}
+
+xaml::Controls::ContentControl ConnectedCard(ConnectedList& list) {
+	const auto content = CardContent(L"Connected", L"The dot marks the controller used last.");
+	content.Children().Append(list.rows);
+	ListConnected(list);
+	return CardFrame(content);
+}
+
 struct Page {
-	std::function<void()> back;
-	bool                  left = false;
-	xaml::Controls::Grid  root {nullptr};
-	winrt::event_token    unloaded;
+	std::function<void()>          back;
+	std::function<void()>          open_players; // Controllers: A on the Connected card
+	bool                           left = false;
+	xaml::Controls::Grid           root {nullptr};
+	winrt::event_token             unloaded;
+	std::shared_ptr<ConnectedList> connected; // Controllers' Connected card
+	xaml::DispatcherTimer          timer {nullptr}; // refreshes it while the page shows
 
 	void Back() {
 		if (!left) {
@@ -212,18 +340,28 @@ struct Page {
 			back();
 		}
 	}
+	void OpenPlayers() {
+		if (!left) {
+			left = true;
+			open_players();
+		}
+	}
 };
 
-} // namespace
-
-xaml::UIElement CreateControlsPage(std::function<void()> back, const wchar_t* place) {
-	auto page  = std::make_shared<Page>();
-	page->back = std::move(back);
-	page->root = xaml::Markup::XamlReader::Load(PageMarkup).as<xaml::Controls::Grid>();
-	const auto& root = page->root;
-	SetHints(root.FindName(L"Hints").as<xaml::Controls::Border>(), {{XboxButton::B, L"Back"}});
+// Button layout (`controllers` false; its title after `place` when given), or Controllers: the Connected card first, whose A runs
+// `open_players`, then the same cards.
+xaml::UIElement BuildPage(std::function<void()> back, const wchar_t* place, bool controllers, std::function<void()> open_players = {}) {
+	auto page          = std::make_shared<Page>();
+	page->back         = std::move(back);
+	page->open_players = std::move(open_players);
+	page->root         = xaml::Markup::XamlReader::Load(PageMarkup).as<xaml::Controls::Grid>();
+	const auto& root   = page->root;
+	const auto  hints  = root.FindName(L"Hints").as<xaml::Controls::Border>();
+	SetHints(hints, {{XboxButton::B, L"Back"}});
 	const auto title = root.FindName(L"Title").as<xaml::Controls::TextBlock>();
-	if (place != nullptr) {
+	if (controllers) {
+		title.Text(L"Controllers");
+	} else if (place != nullptr) {
 		SetPageTitle(title, place, L"Button layout");
 	} else {
 		title.Text(L"Button layout");
@@ -233,6 +371,33 @@ xaml::UIElement CreateControlsPage(std::function<void()> back, const wchar_t* pl
 	// shortcuts.
 	const auto cards = root.FindName(L"Cards").as<xaml::Controls::StackPanel>();
 	using B          = XboxButton;
+	if (controllers) {
+		page->connected                     = std::make_shared<ConnectedList>();
+		page->connected->headset_mic_option = LoadSettings().headset_mic;
+		const auto connected = ConnectedCard(*page->connected);
+		// A (Enter, a click) opens Players, where each controller's player is chosen; the hint bar says so while the card has the focus.
+		connected.GotFocus([hints](auto const&, auto const&) { SetHints(hints, {{XboxButton::A, L"Change players"}, {XboxButton::B, L"Back"}}); });
+		connected.LostFocus([hints](auto const&, auto const&) { SetHints(hints, {{XboxButton::B, L"Back"}}); });
+		connected.KeyDown([weak = std::weak_ptr<Page>(page)](auto const&, xaml::Input::KeyRoutedEventArgs const& args) {
+			using winrt::Windows::System::VirtualKey;
+			if (const auto key = args.Key(); key == VirtualKey::GamepadA || key == VirtualKey::Enter || key == VirtualKey::Space) {
+				args.Handled(true);
+				if (auto shared = weak.lock()) {
+					shared->OpenPlayers();
+				}
+			}
+		});
+		connected.Tapped([weak = std::weak_ptr<Page>(page)](auto const&, auto const&) {
+			if (auto shared = weak.lock()) {
+				shared->OpenPlayers();
+			}
+		});
+		cards.Children().Append(connected);
+		page->timer = xaml::DispatcherTimer();
+		page->timer.Interval(std::chrono::milliseconds(250));
+		page->timer.Tick([connected = page->connected](auto const&, auto const&) { ListConnected(*connected); });
+		page->timer.Start();
+	}
 	cards.Children().Append(Card(L"Buttons", L"Each Xbox button works as a DualSense button.",
 	                             {
 	                                 {{Name(L"A button"), Button(B::A)}, L"Cross"},
@@ -297,10 +462,23 @@ xaml::UIElement CreateControlsPage(std::function<void()> back, const wchar_t* pl
 	page->unloaded = root.Unloaded([page, navigation, back_token](auto const&, auto const&) {
 		navigation.BackRequested(back_token);
 		navigation.AppViewBackButtonVisibility(winrt::Windows::UI::Core::AppViewBackButtonVisibility::Collapsed);
+		if (page->timer != nullptr) {
+			page->timer.Stop();
+		}
 		page->left = true;
 		page->root.Unloaded(page->unloaded);
 	});
 	return root;
+}
+
+} // namespace
+
+xaml::UIElement CreateControlsPage(std::function<void()> back, const wchar_t* place) {
+	return BuildPage(std::move(back), place, false);
+}
+
+xaml::UIElement CreateControllersPage(std::function<void()> back, std::function<void()> open_players) {
+	return BuildPage(std::move(back), nullptr, true, std::move(open_players));
 }
 
 } // namespace Kyty::Uwp

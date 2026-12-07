@@ -11,8 +11,11 @@ namespace Kyty::Uwp {
 // the console language, the game folders and developer options (AppSettings). Changes are saved
 // at once and apply to the next game. B (or Escape, or the window's back button) calls `back`,
 // with whether the game folders changed.
+// `start`: the page opens at its categories, or at Settings › Controller › Players (Controllers' Connected card), from which B goes straight
+// back to `back`.
+enum class SettingsStart { Categories, Players };
 [[nodiscard]] winrt::Windows::UI::Xaml::UIElement
-CreateSettingsPage(std::function<void(bool folders_changed)> back);
+CreateSettingsPage(std::function<void(bool folders_changed)> back, SettingsStart start = SettingsStart::Categories);
 
 } // namespace Kyty::Uwp
 
