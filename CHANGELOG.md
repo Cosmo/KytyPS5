@@ -4,6 +4,24 @@ All notable changes to KytyPS5 for Xbox are listed here, newest first. Each vers
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are the app's package versions.
 
+## [Unreleased]
+
+A reworked home screen.
+
+### Added
+
+- Notes as cards above the games on the home screen. After an update, a card offers to delete the compiled shaders, which might fix a game that stopped working. A card shows when a newer version is out, with its release notes; the app asks GitHub once per start, and Settings › System › Check for updates turns it off. A card shows when game folders can't be read, with the steps that fix it, and goes away by itself once they can be read.
+- The controller icon on the home screen shows how many controllers are connected and opens Controllers: each controller with its player, connection and battery, A to change players, then the button layout.
+
+### Changed
+
+- Delete compiled shaders moved to Settings › Storage, next to the shader cache folder.
+
+### Fixed
+
+- The button hints at the bottom of the home screen no longer slide off the screen when many controllers are connected.
+- The warning about unreadable game folders no longer shows when the Xbox refuses its USB drive for a moment.
+
 ## [1.1.26338.1546] - 2026-12-04
 
 Macros, and a core of its own for the GPU thread.
