@@ -4,7 +4,7 @@ All notable changes to KytyPS5 for Xbox are listed here, newest first. Each vers
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are the app's package versions.
 
-## [Unreleased]
+## [1.1.26341.2312] - 2026-12-07
 
 A reworked home screen.
 
@@ -837,6 +837,7 @@ The first release: a fresh start of the experimental Xbox port formerly known as
 
 - KytyPS5 for the Xbox Series X|S in Developer Mode: a UWP app with a game library, settings, a game menu, an overlay and its own D3D12 renderer, built on current KytyPS5. PS5X ran an older Kyty's Vulkan renderer through Mesa's Dozen layer.
 
+[1.1.26341.2312]: https://github.com/Cosmo/KytyPS5/releases/tag/xbox-1.1.26341.2312
 [1.1.26338.1546]: https://github.com/Cosmo/KytyPS5/releases/tag/xbox-1.1.26338.1546
 [1.1.26338.1055]: https://github.com/Cosmo/KytyPS5/releases/tag/xbox-1.1.26338.1055
 [1.1.26334.1538]: https://github.com/Cosmo/KytyPS5/releases/tag/xbox-1.1.26334.1538
